@@ -608,11 +608,10 @@ function sourceCandidates(
   const selected: SourceCandidate[] = [];
   const seen = new Set<string>();
   for (const candidate of candidates.sort((left, right) => right.score - left.score)) {
-    const key = candidate.reference.excerpt.toLowerCase();
+    const key = JSON.stringify([candidate.reference.fileId, candidate.reference.excerpt.toLowerCase()]);
     if (seen.has(key)) continue;
     selected.push(candidate);
     seen.add(key);
-    if (selected.length === 12) break;
   }
   return selected;
 }
@@ -625,6 +624,32 @@ export function hasRecognizedSourceContext(
     files.filter((file) => file.status === "ready" && file.extractedText.trim()),
     subject,
   ).length > 0;
+}
+
+function confirmedSourceCandidates(
+  goal: LearningGoal,
+  readyFiles: GoalReferenceFile[],
+): SourceCandidate[] {
+  const readyIds = new Set(readyFiles.map((file) => file.id));
+  const subjectWords = meaningfulSourceWords(goal.subject);
+  const candidates: SourceCandidate[] = [];
+  for (const [index, detail] of goal.courseDetails.entries()) {
+    if (!detail.confirmed || detail.kind === "assessment" || !readyIds.has(detail.sourceReference.fileId)) continue;
+    const sourceIndex = Number(detail.id.match(/:(\d+):(?:topic|outcome|task|assessment)$/)?.[1] ?? index);
+    const candidate = candidateFromExcerpt(detail.sourceReference, subjectWords, sourceIndex);
+    if (candidate) {
+      candidates.push(candidate);
+    } else if ((detail.kind === "topic" || detail.kind === "outcome") && detail.title.trim()) {
+      // Valid confirmed short topics (e.g. BFS, SQL) must not disappear
+      // because a generic text-recognition heuristic requires long words.
+      candidates.push({
+        reference: detail.sourceReference, kind: detail.kind,
+        fact: detail.title.trim(), score: 10 - sourceIndex * 0.001, index: sourceIndex,
+      });
+    }
+  }
+  return candidates.sort((a, b) => b.score - a.score ||
+    a.reference.fileId.localeCompare(b.reference.fileId) || a.index - b.index);
 }
 
 function groundedMissionContent(
@@ -648,19 +673,11 @@ function groundedMissionContent(
     );
   }
 
-  const extractedCandidates = sourceCandidates(readyFiles, goal.subject);
-  const confirmedReferences = goal.courseDetails
-    .filter((detail) => detail.confirmed)
-    .map((detail) => detail.sourceReference);
+  // Reviewed goals use the approved structured facts directly, not an
+  // arbitrary top-N subset of raw text. Older goals retain their legacy path.
   const confirmedCandidates = goal.courseContextReviewed
-    ? extractedCandidates.filter((candidate) =>
-        confirmedReferences.some(
-          (reference) =>
-            reference.fileId === candidate.reference.fileId &&
-            reference.excerpt === candidate.reference.excerpt,
-        ),
-      )
-    : extractedCandidates;
+    ? confirmedSourceCandidates(goal, readyFiles)
+    : sourceCandidates(readyFiles, goal.subject);
   const excluded = new Set(excludedLearningTargetKeys);
   const availableCandidates = allowCompletedTarget
     ? confirmedCandidates
@@ -673,19 +690,19 @@ function groundedMissionContent(
   const targetFileIds = new Set(
     targetTopic?.sourceReferences.map((reference) => reference.fileId) ?? [],
   );
-  const targetWords = targetTopic
-    ? meaningfulSourceWords(targetTopic.title)
-    : [];
-  const targetedCandidates = availableCandidates.filter(
-    (candidate) =>
-      targetFileIds.has(candidate.reference.fileId) &&
-      (targetWords.length === 0 ||
-        targetWords.some((word) =>
-          `${candidate.fact} ${candidate.reference.excerpt}`
-            .toLocaleLowerCase()
-            .includes(word),
-        )),
-  );
+  const topicWords = (value: string) =>
+    (value.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+      .filter((word) => word.length >= 2 && !GENERIC_SOURCE_WORDS.has(word) &&
+        !["and", "the", "for", "with", "of", "in", "to", "on"].includes(word));
+  const targetWords = [...new Set(topicWords(targetTopic?.title ?? ""))];
+  const targetedCandidates = availableCandidates.filter((candidate) => {
+    if (!targetFileIds.has(candidate.reference.fileId)) return false;
+    if (targetTopic?.sourceReferences.some((reference) =>
+      reference.fileId === candidate.reference.fileId && reference.excerpt === candidate.reference.excerpt)) return true;
+    const words = new Set(topicWords(candidate.fact + " " + candidate.reference.excerpt));
+    const overlap = targetWords.filter((word) => words.has(word)).length;
+    return targetWords.length > 0 && overlap >= Math.ceil(targetWords.length / 2);
+  });
   // Never silently attach an unrelated confirmed source task to a specific
   // topic: doing so would later credit mastery to the wrong learning target.
   if (goal.courseContextReviewed && targetFileIds.size > 0 && targetedCandidates.length === 0) {

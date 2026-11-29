@@ -7,6 +7,7 @@ import type {
   LocalProfile,
   MissionAdjustment,
   MissionDifficulty,
+  MissionFeedback,
   MissionKind,
   MissionPace,
   MissionSourceReference,
@@ -46,6 +47,7 @@ type MissionBuildContext = {
   target?: AdaptiveTarget | null;
   excludedLearningTargetKeys?: string[];
   allowCompletedTarget?: boolean;
+  recentFeedback?: MissionFeedback | null;
 };
 
 type GroundedMissionContent = Pick<
@@ -289,16 +291,25 @@ function selectTemplate(subject: string): MissionTemplate {
   return GENERAL_TEMPLATE;
 }
 
-function roundToFive(minutes: number): number {
-  return Math.max(5, Math.round(minutes / 5) * 5);
-}
-
-function allocateMinutes(totalMinutes: number, stepCount: number): number[] {
-  const weights =
-    stepCount === 2 ? [0.78, 0.22] : stepCount === 3 ? [0.25, 0.55, 0.2] : [0.18, 0.47, 0.2, 0.15];
-  const minutes = weights.map((weight) => roundToFive(totalMinutes * weight));
-  const difference = totalMinutes - minutes.reduce((total, value) => total + value, 0);
-  minutes[stepCount - 1] += difference;
+function allocateMinutes(totalMinutes: number, stepCount: number, kind: MissionKind): number[] {
+  // Reserve time for every step, including final verification, before
+  // distributing the remaining budget by largest remainder.
+  const weights = stepCount === 2
+    ? [0.75, 0.25]
+    : stepCount === 3
+      ? kind === "review" ? [0.35, 0.4, 0.25] : [0.2, 0.55, 0.25]
+      : kind === "review" ? [0.3, 0.35, 0.2, 0.15] : [0.15, 0.5, 0.2, 0.15];
+  const unit = totalMinutes >= stepCount * 5 ? 5 : 1;
+  const units = Math.floor(totalMinutes / unit);
+  const remaining = Math.max(0, units - stepCount);
+  const quotas = weights.slice(0, stepCount).map((weight) => remaining * weight);
+  const assigned = quotas.map((quota) => Math.floor(quota));
+  const unassigned = remaining - assigned.reduce((sum, value) => sum + value, 0);
+  const priority = quotas.map((quota, index) => ({ index, fraction: quota - assigned[index] }))
+    .sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+  for (let i = 0; i < unassigned; i += 1) assigned[priority[i % priority.length].index] += 1;
+  const minutes = assigned.map((value) => (value + 1) * unit);
+  minutes[stepCount - 1] += totalMinutes - units * unit;
   return minutes;
 }
 
@@ -675,6 +686,11 @@ function groundedMissionContent(
             .includes(word),
         )),
   );
+  // Never silently attach an unrelated confirmed source task to a specific
+  // topic: doing so would later credit mastery to the wrong learning target.
+  if (goal.courseContextReviewed && targetFileIds.size > 0 && targetedCandidates.length === 0) {
+    return null;
+  }
   const candidates = targetedCandidates.length > 0
     ? targetedCandidates
     : availableCandidates;
@@ -829,6 +845,29 @@ function obstacleStrategy(obstacle: string): string {
   }
   if (/distract/.test(normalized)) {
     return "Use short, focused blocks with distractions removed.";
+  }
+  return "";
+}
+
+function feedbackStrategy(feedback: MissionFeedback | null | undefined): string {
+  if (!feedback) return "";
+  if (feedback.reasons.includes("forgot-concepts")) {
+    return "Start with a short closed-book recall, correct the missing concept, then apply it in one fresh example.";
+  }
+  if (feedback.reasons.includes("ran-out-of-time")) {
+    return "Set a minimum useful deliverable first, split the work into checkpoints, and reserve time for verification.";
+  }
+  if (feedback.reasons.includes("needed-hints")) {
+    return "Make an independent first attempt, use only the smallest necessary hint, and retry without it.";
+  }
+  if (feedback.reasons.includes("mistakes")) {
+    return "Keep a short error log: identify the cause, fix it, and verify the correction on a fresh example.";
+  }
+  if (feedback.difficulty === "difficult" || feedback.confidence <= 2) {
+    return "Begin with one smaller worked example, explain the method, then attempt a similar result independently.";
+  }
+  if (feedback.difficulty === "too-easy" && feedback.confidence >= 4) {
+    return "Add one meaningful boundary case or transfer example after the required result is checked.";
   }
   return "";
 }
@@ -1190,7 +1229,8 @@ export function generateDailyMission(
     ...kindContent,
     steps: workloadSteps(kindContent.steps, timePlan.workload),
   };
-  const minutes = allocateMinutes(goal.minutesPerDay, content.steps.length);
+  const minutes = allocateMinutes(goal.minutesPerDay, content.steps.length, kind);
+  const recovery = feedbackStrategy(buildContext.recentFeedback);
   const missionId = buildContext.id ?? `${goal.id}:${dateKey}:1`;
 
   return {
@@ -1212,7 +1252,7 @@ export function generateDailyMission(
       ...step,
       instruction:
         index === 0
-          ? [step.instruction, scaffolding, learnerGuidance, strategy]
+          ? [step.instruction, scaffolding, learnerGuidance, strategy, recovery]
               .filter(Boolean)
               .join(" ")
           : step.instruction,
@@ -1293,6 +1333,48 @@ export function missionGenerationIssue(
   return null;
 }
 
+function recentTopicFeedback(
+  state: StatQuestState,
+  goalId: string,
+  topicId: string | undefined,
+  dateKey: string,
+): MissionFeedback | null {
+  let latest: DailyMission | null = null;
+  for (const mission of state.missions) {
+    if (mission.goalId !== goalId || mission.status !== "completed" || !mission.feedback ||
+        (topicId !== undefined && mission.topicId !== topicId)) continue;
+    const date = mission.completedAt ? getLocalDateKey(new Date(mission.completedAt)) : mission.date;
+    if (date > dateKey) continue;
+    const time = mission.completedAt ?? mission.feedback.submittedAt;
+    const previousTime = latest?.completedAt ?? latest?.feedback?.submittedAt ?? "";
+    if (!latest || time > previousTime || (time === previousTime && mission.id < latest.id)) latest = mission;
+  }
+  return latest?.feedback ?? null;
+}
+
+function deliberatePracticeTarget(
+  state: StatQuestState,
+  goal: LearningGoal,
+  dateKey: string,
+): AdaptiveTarget | null {
+  // Automatic recommendations respect the cooldown. A learner explicitly
+  // requesting extra work can still practice a fresh example, not repeat a
+  // completed concrete assignment or silently restart a beginner mission.
+  const candidates = [...(goal.learningTopics ?? [])].sort((a, b) =>
+    a.mastery - b.mastery || a.attemptCount - b.attemptCount || a.id.localeCompare(b.id));
+  const topic = candidates[0];
+  if (!topic) return null;
+  return {
+    goalId: goal.id,
+    topicId: topic.id,
+    topicTitle: topic.title,
+    kind: "practice",
+    difficulty: cognitiveDifficultyForTarget(goal, topic, "practice", effectiveMood(state, dateKey)),
+    estimatedMinutes: goal.minutesPerDay,
+    reasons: ["Extra practice requested; use a fresh example rather than repeating completed work"],
+  };
+}
+
 function completedConcreteTaskKeys(
   state: StatQuestState,
   goalId: string,
@@ -1336,7 +1418,8 @@ export function generateMissionForGoal(
     rewardedOpportunities.size < MAX_REWARDED_MISSIONS_PER_DATE;
   const latestReview = latestReviewForGoal(state.weeklyReviews, goalId);
   const pace = latestReview?.nextMissionPace ?? "standard";
-  const target = selectNextTargetForGoal(state, goalId, dateKey);
+  const target = selectNextTargetForGoal(state, goalId, dateKey) ??
+    deliberatePracticeTarget(state, goal, dateKey);
   const mission = generateDailyMission(
     goal,
     pace,
@@ -1348,6 +1431,7 @@ export function generateMissionForGoal(
       review: latestReview,
       mood: effectiveMood(state, dateKey),
       target,
+      recentFeedback: recentTopicFeedback(state, goalId, target?.topicId, dateKey),
       excludedLearningTargetKeys: completedConcreteTaskKeys(state, goalId),
       allowCompletedTarget: target?.kind === "review",
     },
@@ -1442,6 +1526,7 @@ export function replaceActiveMissionInState(
       review: latestReviewForGoal(state.weeklyReviews, goal.id),
       mood: effectiveMood(state, dateKey),
       target,
+      recentFeedback: recentTopicFeedback(state, goal.id, target?.topicId, dateKey),
       excludedLearningTargetKeys:
         adjustment === undefined || adjustment === "different-topic"
           ? [

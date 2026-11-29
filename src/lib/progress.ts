@@ -6,6 +6,7 @@ import type {
   StreakState,
 } from "@/lib/types";
 import { applyFeedbackToGoal } from "./learning-map.ts";
+import { isCalendarDate } from "./study-records.ts";
 
 const XP_PER_LEVEL = 100;
 
@@ -127,7 +128,7 @@ export function updateStreak(
   streak: StreakState,
   completionDate: string,
 ): StreakState {
-  if (streak.lastCompletionDate === completionDate) return streak;
+  if (!isCalendarDate(completionDate) || (streak.lastCompletionDate && completionDate <= streak.lastCompletionDate)) return streak;
 
   const continues =
     streak.lastCompletionDate !== null &&
@@ -163,10 +164,13 @@ export function completeMission(
     return { mission, awardedXp: 0 };
   }
 
-  if (!mission.steps.every((step) => step.completed)) {
+  if (mission.steps.length === 0 || !mission.steps.every((step) => step.completed)) {
     throw new Error("Complete every mission step before submitting evidence.");
   }
 
+  if (!Number.isFinite(Date.parse(evidence.submittedAt))) {
+    throw new Error("Evidence requires a valid completion timestamp.");
+  }
   const evidenceUrl = evidence.evidenceUrl.trim();
   if (evidenceUrl) {
     try {
@@ -292,7 +296,11 @@ export function completeMissionInState(
   );
   if (!currentMission) return state;
 
-  const result = completeMission(currentMission, evidence);
+  const opportunity = currentMission.rewardOpportunityId ?? currentMission.id;
+  const alreadyRewarded = state.missions.some((mission) =>
+    mission.id !== missionId && mission.xpAwarded && (mission.rewardOpportunityId ?? mission.id) === opportunity);
+  const result = completeMission(alreadyRewarded && currentMission.status === "active" && !currentMission.xpAwarded
+    ? { ...currentMission, rewardEligible: false, xp: 0 } : currentMission, evidence);
   if (result.mission === currentMission && result.awardedXp === 0) return state;
 
   return {
@@ -319,7 +327,11 @@ export function applyMissionFeedbackInState(
     mission.status !== "completed" ||
     mission.feedback !== null ||
     ![1, 2, 3, 4, 5].includes(feedback.confidence) ||
-    !["too-easy", "about-right", "difficult"].includes(feedback.difficulty)
+    !["too-easy", "about-right", "difficult"].includes(feedback.difficulty) ||
+    !Number.isFinite(Date.parse(feedback.submittedAt)) ||
+    (mission.completedAt !== null && Date.parse(feedback.submittedAt) < Date.parse(mission.completedAt)) ||
+    !Array.isArray(feedback.reasons) ||
+    !feedback.reasons.every((reason) => ["forgot-concepts", "needed-hints", "mistakes", "ran-out-of-time", "independent"].includes(reason))
   ) {
     return state;
   }

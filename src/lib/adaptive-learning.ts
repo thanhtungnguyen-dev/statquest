@@ -219,6 +219,7 @@ type UpcomingAssessment = { detail: CourseDetail; days: number };
 type AssessmentIndex = {
   topicPositions: Map<string, number[]>;
   assessments: Map<string, Map<number, UpcomingAssessment[]>>;
+  taskKeys: Set<string>;
 };
 
 function sourceKey(fileId: string, excerpt: string): string {
@@ -228,11 +229,13 @@ function sourceKey(fileId: string, excerpt: string): string {
 function indexAssessments(goal: LearningGoal, today: string): AssessmentIndex {
   const topicPositions = new Map<string, number[]>();
   const assessments = new Map<string, Map<number, UpcomingAssessment[]>>();
+  const taskKeys = new Set<string>();
   for (const detail of goal.courseDetails) {
     if (!detail.confirmed) continue;
+    const { fileId, excerpt } = detail.sourceReference;
+    if (detail.kind === "task") taskKeys.add(sourceKey(fileId, excerpt));
     const position = detailIndex(detail);
     if (position === null) continue;
-    const { fileId, excerpt } = detail.sourceReference;
     if (detail.kind !== "assessment") {
       const key = sourceKey(fileId, excerpt);
       const positions = topicPositions.get(key) ?? [];
@@ -249,7 +252,7 @@ function indexAssessments(goal: LearningGoal, today: string): AssessmentIndex {
     byPosition.set(position, candidates);
     assessments.set(fileId, byPosition);
   }
-  return { topicPositions, assessments };
+  return { topicPositions, assessments, taskKeys };
 }
 
 function assessmentForTopic(
@@ -345,7 +348,8 @@ function rankTopic(
   history: GoalHistory | undefined,
   assessmentIndex: AssessmentIndex,
 ): RankedTarget | null {
-  const oneOffTask = isConfirmedTaskTopic(goal, topic);
+  const oneOffTask = topic.sourceReferences.some((reference) =>
+    assessmentIndex.taskKeys.has(sourceKey(reference.fileId, reference.excerpt)));
   if (oneOffTask && topic.sourceReferences.some((reference) =>
       history?.completedSourceFacts.has(sourceKey(reference.fileId, reference.excerpt)))) return null;
   const assessment = assessmentForTopic(topic, assessmentIndex);
@@ -451,6 +455,11 @@ function rankTopic(
   const estimatedMinutes = minutesToday > 0
     ? Math.min(goal.minutesPerDay, Math.max(15, remaining))
     : goal.minutesPerDay;
+  if (minutesToday > 0 && estimatedMinutes < goal.minutesPerDay) {
+    reasons.splice(Math.min(2, reasons.length), 0, remaining >= 15
+      ? `${remaining} minutes remain in your recorded daily focus budget`
+      : "Your daily focus target is nearly met; this is a short optional block");
+  }
   let difficulty = cognitiveDifficultyForTarget(goal, topic, kind, mood);
   if (outcome === "weak" && topic.status !== "weak" && mood !== "tired" && mood !== "struggling") {
     difficulty = shiftDifficulty(difficulty, -1);

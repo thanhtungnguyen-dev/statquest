@@ -79,11 +79,11 @@ The engine uses explicit scoring rules rather than learned model weights. Its re
 
 | Topic condition | Mission kind | Base priority |
 | --- | --- | ---: |
-| Review due or overdue | Review | 220 + overdue days |
+| Review due or overdue | Review | 220 + overdue days (bonus capped at 45) |
 | Weak topic | Practice | 160 |
 | Unseen topic | Learn | 120 |
-| Topic in progress | Practice | 100 |
-| Other studied topic | Apply | 60 + mastery |
+| Topic in progress | Practice | 100 + round((100 − mastery) / 5) |
+| Other studied topic | Apply | 60 + round((100 − mastery) / 2) |
 
 Contextual adjustments are additive:
 
@@ -94,8 +94,9 @@ Contextual adjustments are additive:
 | Topic matches the latest weekly review's next focus | 35 |
 | Weekly study target still outstanding | 4 |
 | Weekly study target under tight time pressure (instead of 4) | 12 |
+| Goal without study activity for at least three days | 3 × inactive days, capped at 24 |
 
-Non-review topics completed within the previous two days are excluded from ranking. Ties are resolved by topic ID within a goal and by goal position, then topic ID, across goals. These rules make the recommendation predictable without random selection.
+Non-review topics completed within the previous two days are excluded from automatic ranking. Global recommendations exclude goals already holding an active mission and respect the five-active-mission limit. Explicit extra practice can still be requested during cooldown, without repeating a completed concrete source task. Ties are resolved by topic ID within a goal and by goal position, topic ID and goal ID across goals. Future completion records are ignored; only completed focus periods count toward weekly study days. A single history index and one-pass candidate selection eliminate repeated mission-history scans and candidate sorting during ranking.
 
 For example, an unseen topic with a related confirmed exam in two days scores **120 + (150 − 7 × 2) = 256** before other bonuses, outranking a review due today (220) when all other factors are equal.
 
@@ -117,7 +118,7 @@ flowchart TD
     H --> I[Create mission and persist state]
 ~~~
 
-The generator distinguishes **cognitive difficulty** from **workload**. Difficulty depends on learning level, topic status, mood and mission type; workload and XP are derived from the study-time plan. Generated missions include objectives, timed steps, evidence requirements, completion criteria, recommendation reasons and reward eligibility.
+The generator distinguishes **cognitive difficulty** from **workload**. Difficulty depends on learning level, topic status, mood and mission type; workload and XP are derived from the study-time plan. A weighted largest-remainder allocator reserves time for every step, preserves the exact study budget and gives review missions more retrieval time. The latest completed topic-specific feedback adds corrective strategies (recall, smaller checkpoints, independent retries, error analysis or transfer practice). Generated missions include objectives, timed steps, evidence requirements, completion criteria, recommendation reasons and reward eligibility.
 
 ### 3. Adapt through feedback and spaced review
 
@@ -128,9 +129,9 @@ The generator distinguishes **cognitive difficulty** from **workload**. Difficul
 | Weak | −6 | 1 day |
 | Assisted | +3 | 2 days |
 | Success | +9 | 3 + success count, capped at 7 days |
-| Strong success | +14 | 7 × 2^(success count − 1), capped at 30 days |
+| Strong success | +14 | Start at 7 days; double the previous successful interval after a due review, capped at 30 days |
 
-Non-weak outcomes receive an additional 2 mastery points when the mission was rated too easy. Weak results can mark a topic as weak regardless of its previous mastery. The updated topic state feeds the next ranking cycle.
+Non-weak outcomes receive an additional 2 mastery points when the mission was rated too easy. Weak results can mark a topic as weak regardless of its previous mastery. A weak or assisted outcome resets the long review interval without erasing lifetime successes. Early strong practice preserves an existing future review date instead of prematurely extending it. Delayed feedback cannot rewind a newer topic state, and explicitly weak topics remain weak after reload. The updated topic state feeds the next ranking cycle.
 
 This is a heuristic learning model, not a statistically calibrated estimate of actual academic ability.
 
@@ -151,6 +152,7 @@ flowchart LR
 - Course details must be confirmed by the learner before being used as course-specific facts.
 - Source excerpts remain internal provenance; raw uploaded files are not retained by the local persistence layer.
 - Unusable extraction or insufficient context is surfaced instead of inventing course-specific assignments.
+- Reviewed material cannot silently substitute an unrelated source assignment when a specific source-linked topic has no matching candidate.
 
 Implementation: [reference-files.ts](src/lib/reference-files.ts), [course-context.ts](src/lib/course-context.ts) and [mission-generator.ts](src/lib/mission-generator.ts).
 
@@ -183,6 +185,8 @@ This diagram describes logical TypeScript entities, not a deployed relational da
 | Optional evidence URLs must use HTTP or HTTPS | URL validation |
 | Repeated completion must not award mission XP again | Status and reward guards |
 | Feedback can only update a completed mission once | Feedback state validation |
+| Older feedback cannot rewind a newer topic state | Completion timestamp guard |
+| Every generated mission step receives time; step budgets sum to the requested duration | Weighted budget allocation |
 | Focus and Adventure share the same progress | Common domain state and persistence |
 | Existing learning history survives supported schema upgrades | Versioned normalization and migration |
 

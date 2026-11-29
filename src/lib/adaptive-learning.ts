@@ -1,4 +1,5 @@
 import { classifyLearningOutcome, missionKindForTopic } from "./learning-map.ts";
+import { hasCompletedFocus, isCalendarDate, referencePlanningIssue } from "./study-records.ts";
 import type {
   CourseDetail,
   DailyMission,
@@ -40,6 +41,7 @@ function dateFromKey(dateKey: string): Date {
 }
 
 function daysFrom(today: string, target: string): number {
+  if (!isCalendarDate(today) || !isCalendarDate(target)) return NaN;
   // Calendar days, independent of daylight-saving changes.
   const ordinal = (key: string) => {
     const [year, month, day] = key.split("-").map(Number);
@@ -89,7 +91,7 @@ function indexHistory(state: StatQuestState, today: string): Map<string, GoalHis
     return entry;
   };
   const record = (id: string, date: string, topicId?: string | null) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today) return;
+    if (!isCalendarDate(date) || date > today) return;
     const entry = get(id);
     if (!entry.latestActivity || date > entry.latestActivity) entry.latestActivity = date;
     if (date >= bounds.start && date <= bounds.end) entry.studyDays.add(date);
@@ -103,7 +105,7 @@ function indexHistory(state: StatQuestState, today: string): Map<string, GoalHis
     if (mission.status !== "completed") continue;
     const date = mission.completedAt ? localCompletionKey(mission.completedAt) : mission.date;
     record(mission.goalId, date, mission.topicId);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today) continue;
+    if (!isCalendarDate(date) || date > today) continue;
     const entry = get(mission.goalId);
     const primary = mission.sourceReferences[0];
     if (mission.learningTargetKey?.startsWith("source:") && primary) {
@@ -118,7 +120,7 @@ function indexHistory(state: StatQuestState, today: string): Map<string, GoalHis
     }
   }
   for (const session of state.focusSessions) {
-    if (session.goalId && session.completedAt && session.phase === "focus" && session.status === "completed") {
+    if (session.goalId && session.completedAt && hasCompletedFocus(session)) {
       const date = localCompletionKey(session.completedAt);
       record(session.goalId, date);
       if (date === today && Number.isFinite(session.focusMinutes) && session.focusMinutes > 0) {
@@ -127,7 +129,7 @@ function indexHistory(state: StatQuestState, today: string): Map<string, GoalHis
     }
   }
   for (const review of state.weeklyReviews) {
-    if (!review.goalId || localCompletionKey(review.createdAt) > today) continue;
+    if (!review.goalId || !Number.isFinite(Date.parse(review.createdAt)) || localCompletionKey(review.createdAt) > today) continue;
     const entry = get(review.goalId);
     const previous = entry.latestReview;
     if (!previous || review.createdAt > previous.createdAt ||
@@ -357,7 +359,8 @@ function rankTopic(
   const urgent = (assessment && assessment.days <= POLICY.urgentDays) ||
     (deadlineDays >= 0 && deadlineDays <= POLICY.urgentDays);
   const latest = history?.latestCompletedMission.get(topic.id);
-  const outcome = latest?.feedback ? classifyLearningOutcome(latest.feedback) : null;
+  const outcome = latest?.feedback && localCompletionKey(latest.feedback.submittedAt) <= today
+    ? classifyLearningOutcome(latest.feedback) : null;
   const scheduledKind: MissionKind = oneOffTask ? "practice" : missionKindForTopic(topic, today);
   const recentDate = history?.lastCompletion.get(topic.id) ?? null;
   const elapsed = recentDate === null ? Infinity : daysFrom(recentDate, today);
@@ -483,6 +486,7 @@ function bestForGoal(
   history: GoalHistory | undefined,
   excludeTopicId?: string,
 ): RankedTarget | null {
+  if (!isCalendarDate(today) || referencePlanningIssue(goal)) return null;
   let best: RankedTarget | null = null;
   const assessments = indexAssessments(goal, today);
   const orderFor = (topic: LearningTopic) => {
@@ -544,4 +548,21 @@ export function recommendNextTarget(
     }
   }
   return best ? learnerFacingTarget(best) : null;
+}
+
+/** Count actionable due reviews using the same candidate eligibility as ranking. */
+export function countDueReviewTargets(state: StatQuestState, today: string): number {
+  if (!isCalendarDate(today)) return 0;
+  const history = indexHistory(state, today);
+  let count = 0;
+  for (const goal of state.goals) {
+    if (goal.status !== "active" || referencePlanningIssue(goal)) continue;
+    const assessments = indexAssessments(goal, today);
+    for (const topic of planningTopics(goal)) {
+      if (missionKindForTopic(topic, today) !== "review") continue;
+      const candidate = rankTopic(state, goal, topic, today, history.get(goal.id), assessments);
+      if (candidate?.kind === "review") count += 1;
+    }
+  }
+  return count;
 }

@@ -9,6 +9,8 @@ import type {
   TopicMasteryStatus,
 } from "./types.ts";
 
+import { isCalendarDate } from "./study-records.ts";
+
 function bounded(value: number, minimum = 0, maximum = 100): number {
   if (!Number.isFinite(value)) return minimum;
   return Math.min(maximum, Math.max(minimum, Math.round(value)));
@@ -68,9 +70,9 @@ export function normalizeLearningTopics(
         : topicStatus(mastery, attemptCount),
       mastery,
       lastStudiedAt:
-        typeof raw.lastStudiedAt === "string" ? raw.lastStudiedAt : null,
+        typeof raw.lastStudiedAt === "string" && Number.isFinite(Date.parse(raw.lastStudiedAt)) ? raw.lastStudiedAt : null,
       nextReviewDate:
-        typeof raw.nextReviewDate === "string" ? raw.nextReviewDate : null,
+        isCalendarDate(raw.nextReviewDate) ? raw.nextReviewDate : null,
       ...(typeof raw.reviewAnchorDays === "number" && Number.isFinite(raw.reviewAnchorDays) &&
         raw.reviewAnchorDays >= 1 && raw.reviewAnchorDays <= 30
         ? { reviewAnchorDays: Math.round(raw.reviewAnchorDays) } : {}),
@@ -106,7 +108,7 @@ export function normalizeCourseDetails(value: unknown): CourseDetail[] {
       id: raw.id,
       kind: raw.kind as CourseDetail["kind"],
       title: raw.title.trim(),
-      date: typeof raw.date === "string" ? raw.date : null,
+      date: isCalendarDate(raw.date) ? raw.date : null,
       confirmed: raw.confirmed === true,
       sourceReference: raw.sourceReference,
     }];
@@ -190,8 +192,8 @@ export function missionKindForTopic(
 ): MissionKind {
   if (
     topic.attemptCount > 0 &&
-    topic.nextReviewDate !== null &&
-    topic.nextReviewDate <= today
+    isCalendarDate(topic.nextReviewDate) &&
+    isCalendarDate(today) && topic.nextReviewDate <= today
   ) {
     return "review";
   }

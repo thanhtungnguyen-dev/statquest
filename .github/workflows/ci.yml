@@ -25,6 +25,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit dependencies (high and critical gate)
+        run: npm audit --audit-level=high
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=moderate
+
       - name: Type check
         run: npm run typecheck
 
@@ -33,6 +39,11 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Regression tests in learner time zones
+        run: |
+          TZ=America/Edmonton node --no-warnings --experimental-strip-types --test tests/adaptive-learning.test.ts tests/progress.test.ts tests/focus-sessions.test.ts tests/storage.test.ts
+          TZ=Asia/Ho_Chi_Minh node --no-warnings --experimental-strip-types --test tests/adaptive-learning.test.ts tests/progress.test.ts tests/focus-sessions.test.ts tests/storage.test.ts
 
       - name: Build application
         run: npm run build

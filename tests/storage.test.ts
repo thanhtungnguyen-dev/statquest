@@ -485,3 +485,35 @@ test("deleting one local profile preserves other profiles", () => {
     "profile-1",
   ]);
 });
+
+
+test("corrupt selected profile cannot recover the global mirror of another profile", () => {
+  const storage = new MemoryStorage();
+  saveState(storage, { ...EMPTY_STATE, profile: PROFILE, totalXp: 12 });
+  const second = { ...PROFILE, id: "profile-2", displayName: "Second" };
+  saveState(storage, { ...EMPTY_STATE, profile: second, totalXp: 99 });
+  assert.ok(selectLocalProfile(storage, PROFILE.id));
+  storage.setItem("statquest.localProfileState.v2." + PROFILE.id, "{broken");
+  storage.setItem(STORAGE_KEY, JSON.stringify({ ...EMPTY_STATE, profile: second, totalXp: 99 }));
+  assert.equal(loadState(storage).profile, null);
+  assert.equal(listLocalProfiles(storage).find((profile) => profile.id === second.id)?.displayName, "Second");
+});
+
+test("corrupt selected profile can recover only its own valid mirror", () => {
+  const storage = new MemoryStorage();
+  saveState(storage, { ...EMPTY_STATE, profile: PROFILE, totalXp: 42 });
+  storage.setItem("statquest.localProfileState.v2." + PROFILE.id, "{broken");
+  assert.equal(loadState(storage).totalXp, 42);
+  assert.equal(loadState(storage).profile?.id, PROFILE.id);
+});
+
+test("deleting an unrelated profile keeps the current profile selected", () => {
+  const storage = new MemoryStorage();
+  saveState(storage, { ...EMPTY_STATE, profile: PROFILE });
+  const second = { ...PROFILE, id: "profile-2", displayName: "Second" };
+  const third = { ...PROFILE, id: "profile-3", displayName: "Third" };
+  saveState(storage, { ...EMPTY_STATE, profile: second });
+  saveState(storage, { ...EMPTY_STATE, profile: third, totalXp: 55 });
+  assert.equal(deleteLocalProfile(storage, second.id).profile?.id, third.id);
+  assert.equal(loadState(storage).totalXp, 55);
+});

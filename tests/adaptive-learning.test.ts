@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  countDueReviewTargets,
   recommendNextTarget,
   selectNextTargetForGoal,
   weeklySchedulePressure,
@@ -26,6 +27,7 @@ import {
 import {
   generateDailyMission,
   generateMissionForGoal,
+  missionGenerationIssue,
   replaceActiveMissionInState,
 } from "../src/lib/mission-generator.ts";
 import {
@@ -311,7 +313,7 @@ test("recently completed topics are skipped unless review is deliberately due", 
   const recent = {
     ...generatedMission(learningGoal, learningGoal.learningTopics[0], "2026-08-23"),
     status: "completed" as const,
-    completedAt: "2026-08-23T18:00:00.000Z",
+    completedAt: new Date("2026-08-23T18:00:00").toISOString(),
   };
   const state = { ...EMPTY_STATE, goals: [learningGoal], missions: [recent] };
   assert.equal(selectNextTargetForGoal(state, learningGoal.id, "2026-08-24")?.topicId, "proofs");
@@ -508,7 +510,7 @@ test("mission feedback updates mastery and review timing without awarding XP", (
   const mission = {
     ...generatedMission(learningGoal),
     status: "completed" as const,
-    completedAt: "2026-08-24T18:00:00.000Z",
+    completedAt: new Date("2026-08-24T18:00:00").toISOString(),
   };
   const state: StatQuestState = {
     ...EMPTY_STATE,
@@ -520,7 +522,7 @@ test("mission feedback updates mastery and review timing without awarding XP", (
     difficulty: "difficult",
     confidence: 2,
     reasons: ["forgot-concepts"],
-    submittedAt: "2026-08-24T18:05:00.000Z",
+    submittedAt: new Date("2026-08-24T18:05:00").toISOString(),
   };
   const once = applyMissionFeedbackInState(state, mission.id, feedback);
   const twice = applyMissionFeedbackInState(once, mission.id, feedback);
@@ -541,41 +543,41 @@ test("confident repeated success expands the deterministic review interval", () 
     difficulty: "about-right",
     confidence: 5,
     reasons: ["independent"],
-    submittedAt: "2026-08-24T18:05:00.000Z",
+    submittedAt: new Date("2026-08-24T18:05:00").toISOString(),
   };
   const firstMission = {
     ...generatedMission(learningGoal),
     status: "completed" as const,
-    completedAt: "2026-08-24T18:00:00.000Z",
+    completedAt: new Date("2026-08-24T18:00:00").toISOString(),
   };
   const first = applyFeedbackToGoal(learningGoal, firstMission, feedback);
   assert.equal(first.learningTopics[0].nextReviewDate, "2026-08-31");
   const secondMission = {
     ...generatedMission(first),
     status: "completed" as const,
-    completedAt: "2026-08-31T18:00:00.000Z",
+    completedAt: new Date("2026-08-31T18:00:00").toISOString(),
   };
   const second = applyFeedbackToGoal(first, secondMission, {
     ...feedback,
-    submittedAt: "2026-08-31T18:05:00.000Z",
+    submittedAt: new Date("2026-08-31T18:05:00").toISOString(),
   });
   assert.equal(second.learningTopics[0].nextReviewDate, "2026-09-14");
   const third = applyFeedbackToGoal(second, {
     ...generatedMission(second, second.learningTopics[0], "2026-09-14"),
     status: "completed" as const,
-    completedAt: "2026-09-14T18:00:00.000Z",
+    completedAt: new Date("2026-09-14T18:00:00").toISOString(),
   }, {
     ...feedback,
-    submittedAt: "2026-09-14T18:05:00.000Z",
+    submittedAt: new Date("2026-09-14T18:05:00").toISOString(),
   });
   assert.equal(third.learningTopics[0].nextReviewDate, "2026-10-12");
   const fourth = applyFeedbackToGoal(third, {
     ...generatedMission(third, third.learningTopics[0], "2026-10-12"),
     status: "completed" as const,
-    completedAt: "2026-10-12T18:00:00.000Z",
+    completedAt: new Date("2026-10-12T18:00:00").toISOString(),
   }, {
     ...feedback,
-    submittedAt: "2026-10-12T18:05:00.000Z",
+    submittedAt: new Date("2026-10-12T18:05:00").toISOString(),
   });
   assert.equal(fourth.learningTopics[0].nextReviewDate, "2026-11-11");
 });
@@ -587,19 +589,19 @@ test("assisted outcomes return sooner than independent success", () => {
   const mission = {
     ...generatedMission(learningGoal),
     status: "completed" as const,
-    completedAt: "2026-08-24T18:00:00.000Z",
+    completedAt: new Date("2026-08-24T18:00:00").toISOString(),
   };
   const assisted = applyFeedbackToGoal(learningGoal, mission, {
     difficulty: "about-right",
     confidence: 5,
     reasons: ["needed-hints"],
-    submittedAt: "2026-08-24T18:05:00.000Z",
+    submittedAt: new Date("2026-08-24T18:05:00").toISOString(),
   });
   const independent = applyFeedbackToGoal(learningGoal, mission, {
     difficulty: "about-right",
     confidence: 5,
     reasons: ["independent"],
-    submittedAt: "2026-08-24T18:05:00.000Z",
+    submittedAt: new Date("2026-08-24T18:05:00").toISOString(),
   });
   assert.equal(assisted.learningTopics[0].nextReviewDate, "2026-08-26");
   assert.equal(independent.learningTopics[0].nextReviewDate, "2026-08-31");
@@ -1135,4 +1137,79 @@ test("beginner review does not tell the learner to consult a worked example befo
     { target: targetFor(learningGoal, selected, "review") });
   assert.match(mission.steps[0].instruction, /consult worked examples only during correction/i);
   assert.doesNotMatch(mission.steps[0].instruction, /inspect one fully worked example before/i);
+});
+
+
+test("completed Focus time remains recorded during and after a break", () => {
+  const learningGoal = goal();
+  const state: StatQuestState = { ...EMPTY_STATE, goals: [learningGoal] };
+  const startedAt = new Date(2026, 7, 24, 12).toISOString();
+  const focus = {
+    id: "break", goalId: learningGoal.id, missionId: null, stepId: null,
+    focusMinutes: 25, breakMinutes: 5, phase: "break" as const, status: "active" as const,
+    startedAt, endsAt: startedAt, completedAt: startedAt, rewardEligible: true, xpAwarded: true,
+  };
+  for (const status of ["active", "completed"] as const) {
+    const withBreak = { ...state, focusSessions: [{ ...focus, status }] };
+    assert.equal(recommendNextTarget(withBreak, "2026-08-24")?.estimatedMinutes, 35);
+    assert.equal(weeklySchedulePressure(withBreak, learningGoal, "2026-08-24").completedDays, 1);
+  }
+  assert.equal(recommendNextTarget({ ...state, focusSessions: [{ ...focus, status: "cancelled" }] }, "2026-08-24")?.estimatedMinutes, 60);
+});
+
+test("unreadable references block both recommendation and generation, not unrelated goals", () => {
+  const file: GoalReferenceFile = {
+    id: "bad", name: "bad.pdf", kind: "pdf", mimeType: "application/pdf",
+    size: 100, progress: 0, status: "error", extractionError: "No text",
+    extractedText: "", addedAt: "2026-08-24T12:00:00.000Z",
+  };
+  const blocked = goal({ referenceFiles: [file] });
+  const other = goal({ id: "other", position: 1 });
+  for (const status of ["error", "extracting"] as const) {
+    const badGoal = { ...blocked, referenceFiles: [{ ...file, status }] };
+    const state = { ...EMPTY_STATE, goals: [badGoal, other] };
+    assert.equal(recommendNextTarget(state, "2026-08-24")?.goalId, other.id);
+    assert.equal(selectNextTargetForGoal(state, badGoal.id, "2026-08-24"), null);
+    assert.ok(missionGenerationIssue(state, badGoal.id));
+    assert.throws(() => generateMissionForGoal(state, badGoal.id, "2026-08-24"));
+  }
+});
+
+test("invalid review dates do not create NaN priorities or due review counts", () => {
+  const learningGoal = goal({ learningTopics: [
+    topic("logic", "comfortable", { nextReviewDate: "2026-02-30" }),
+    topic("proofs", "weak"),
+  ] });
+  const state = { ...EMPTY_STATE, goals: [learningGoal] };
+  assert.equal(missionKindForTopic(learningGoal.learningTopics[0], "2026-08-24"), "apply");
+  assert.equal(countDueReviewTargets(state, "2026-08-24"), 0);
+  assert.equal(recommendNextTarget(state, "2026-08-24")?.topicId, "proofs");
+  assert.equal(normalizeLearningTopics(learningGoal.id, learningGoal.subject, learningGoal.learningTopics)[0].nextReviewDate, null);
+});
+
+test("due review count excludes topics already completed on the local date", () => {
+  const learningGoal = goal({ learningTopics: [topic("logic", "comfortable", { nextReviewDate: "2026-08-24" })] });
+  const state = { ...EMPTY_STATE, goals: [learningGoal] };
+  assert.equal(countDueReviewTargets(state, "2026-08-24"), 1);
+  const mission = generateMissionForGoal(state, learningGoal.id, "2026-08-24").missions[0];
+  const completed = { ...mission, status: "completed" as const, completedAt: new Date(2026, 7, 24, 12).toISOString() };
+  assert.equal(countDueReviewTargets({ ...state, missions: [completed] }, "2026-08-24"), 0);
+});
+
+test("ranking is deterministic and does not mutate the input state across varied learning histories", () => {
+  for (const status of ["unseen", "weak", "learning", "comfortable", "mastered"] as const) {
+    for (const minutesPerDay of [15, 35, 60, 120]) {
+      const learningGoal = goal({ minutesPerDay, learningTopics: [topic("logic", status)] });
+      const state = { ...EMPTY_STATE, goals: [learningGoal] };
+      const original = JSON.stringify(state);
+      const first = recommendNextTarget(state, "2026-08-24");
+      assert.ok(first);
+      assert.deepEqual(recommendNextTarget(structuredClone(state), "2026-08-24"), first);
+      const mission = generateMissionForGoal(state, learningGoal.id, "2026-08-24").missions[0];
+      assert.equal(mission.topicId, first.topicId);
+      assert.equal(mission.kind, first.kind);
+      assert.equal(mission.steps.reduce((total, step) => total + step.minutes, 0), first.estimatedMinutes);
+      assert.equal(JSON.stringify(state), original);
+    }
+  }
 });

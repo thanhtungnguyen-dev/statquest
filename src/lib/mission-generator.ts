@@ -327,19 +327,23 @@ export function missionTimePlan(minutesPerDay: number): MissionTimePlan {
 function workloadSteps(
   steps: MissionTemplate["steps"],
   workload: MissionTimePlan["workload"],
+  kind: MissionKind,
 ): MissionTemplate["steps"] {
   if (workload === "easy") {
-    const preparation = steps[0];
-    const execution = steps[1] ?? steps[0];
-    const verification = steps[2] ?? steps[steps.length - 1];
+    // Keep all pedagogical phases. In a short learn mission the example
+    // and guided attempt belong together; review must remain closed-book
+    // until the correction phase.
+    const split = kind === "learn" ? Math.max(1, steps.length - 1) : Math.min(2, steps.length - 1);
+    const work = steps.slice(0, split);
+    const verification = steps.slice(split);
     return [
       {
         title: "Prepare and complete one focused result",
-        instruction: `${preparation.instruction} Then ${execution.instruction} Keep the scope to one finished result.`,
+        instruction: work.map((step) => step.instruction).join(" Then ") + " Keep the scope to one finished result.",
       },
       {
-        ...verification,
         title: "Quick correction and check",
+        instruction: verification.map((step) => step.instruction).join(" Then "),
       },
     ];
   }
@@ -706,7 +710,9 @@ function groundedMissionContent(
   });
   // Never silently attach an unrelated confirmed source task to a specific
   // topic: doing so would later credit mastery to the wrong learning target.
-  if (goal.courseContextReviewed && targetFileIds.size > 0 && targetedCandidates.length === 0) {
+  if (goal.courseContextReviewed && targetTopic &&
+      (targetFileIds.size > 0 || targetTopic.id !== "learning-topic:" + goal.id + ":subject") &&
+      targetedCandidates.length === 0) {
     return null;
   }
   const candidates = targetedCandidates.length > 0
@@ -1132,11 +1138,13 @@ function contentForMissionKind(
       steps: [
         {
           title: "Begin closed-book",
-          instruction: `${foundation} ${language.recall}`,
+          instruction: `Focus on ${topicTitle}. ${language.recall}`,
         },
         {
           title: "Test recall",
-          instruction: `${supportedWork} ${language.testRecall}`,
+          instruction: content.explicitRequirement
+            ? `${supportedWork} ${language.testRecall}`
+            : `${language.testRecall} Choose a fresh prompt or example on ${topicTitle} without viewing its solution.`,
         },
         {
           title: "Check and correct gaps",
@@ -1178,6 +1186,25 @@ function contentForMissionKind(
       : `${kind[0].toUpperCase()}${kind.slice(1)} ${topic.title}`,
     objective: `${approach.lead} ${content.objective}`,
     steps: approach.steps,
+    // Exact assignments retain their original grading requirements.
+    // Flexible missions instead ask for evidence of the selected method.
+    evidenceRequirements: content.explicitRequirement || !topic ? content.evidenceRequirements : [
+      ...({
+        learn: ["One labeled worked example and a guided first attempt", "An independent explanation or result after checking"],
+        practice: ["An independent attempt on the selected topic", "An error log and a fresh corrected retry"],
+        review: ["A closed-book first attempt, including uncertain points", "Corrections and a second retrieval without notes"],
+        apply: ["A result in a new context with a justified method", "A meaningful boundary or failure check and explanation"],
+      }[kind]),
+      "A concrete work log naming the result and how it was verified",
+    ],
+    completionCriteria: content.explicitRequirement || !topic ? content.completionCriteria : [
+      "Complete the planned steps on the selected topic.",
+      kind === "review" ? "Record the first retrieval before consulting notes." :
+        kind === "learn" ? "Show the guided example and explain the final result independently." :
+        kind === "practice" ? "Attempt independently and demonstrate the corrected retry." :
+        "Justify the approach and verify a changed constraint or edge case.",
+      "Submit the checked result and identify any unresolved gap honestly.",
+    ],
   };
 }
 
@@ -1217,8 +1244,23 @@ export function generateDailyMission(
       : null;
   const baseContent = grounded ?? {
     title: template.title,
-    objective: template.objective(goal),
-    steps: template.steps,
+    objective: topic
+      ? `Complete one verifiable result on ${topic.title} toward: ${goal.desiredOutcome}`
+      : template.objective(goal),
+    steps: topic ? [
+      {
+        title: "Define the selected topic",
+        instruction: `Stay on ${topic.title}. Define one small observable result and a check for correctness using material you actually have.`,
+      },
+      {
+        ...template.steps[1],
+        instruction: `Use one task or example specifically about ${topic.title}. ${template.steps[1].instruction}`,
+      },
+      {
+        ...template.steps[2],
+        instruction: `Check the result on ${topic.title}. ${template.steps[2].instruction}`,
+      },
+    ] : template.steps,
     evidenceRequirements: template.evidenceRequirements,
     completionCriteria: [
       "Complete every mission step within the planned session.",
@@ -1245,7 +1287,7 @@ export function generateDailyMission(
   const kindContent = contentForMissionKind(baseContent, kind, topic, domain);
   const content = {
     ...kindContent,
-    steps: workloadSteps(kindContent.steps, timePlan.workload),
+    steps: workloadSteps(kindContent.steps, timePlan.workload, kind),
   };
   const minutes = allocateMinutes(goal.minutesPerDay, content.steps.length, kind);
   const recovery = feedbackStrategy(buildContext.recentFeedback);
@@ -1439,7 +1481,7 @@ export function generateMissionForGoal(
   const target = selectNextTargetForGoal(state, goalId, dateKey) ??
     deliberatePracticeTarget(state, goal, dateKey);
   const mission = generateDailyMission(
-    goal,
+    target ? { ...goal, minutesPerDay: target.estimatedMinutes } : goal,
     pace,
     dateKey,
     learnerContext,
@@ -1476,7 +1518,7 @@ function targetFromMission(
     topicTitle: topic.title,
     kind,
     difficulty: mission.difficulty,
-    estimatedMinutes: goal.minutesPerDay,
+    estimatedMinutes: mission.steps.reduce((sum, step) => sum + step.minutes, 0) || goal.minutesPerDay,
     reasons: mission.recommendationReasons,
   };
 }
@@ -1528,10 +1570,11 @@ export function replaceActiveMissionInState(
     };
   }
 
+  const originalMinutes = original.steps.reduce((sum, step) => sum + step.minutes, 0) || goal.minutesPerDay;
   const adjustedMinutes =
     adjustment === "less-time"
-      ? Math.max(15, Math.round((goal.minutesPerDay * 0.6) / 5) * 5)
-      : goal.minutesPerDay;
+      ? Math.min(originalMinutes, Math.max(15, Math.round((originalMinutes * 0.6) / 5) * 5))
+      : target?.estimatedMinutes ?? originalMinutes;
   const nextId = nextMissionId(state.missions, goal.id, dateKey);
   const generated = generateDailyMission(
     { ...goal, minutesPerDay: adjustedMinutes },

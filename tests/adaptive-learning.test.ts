@@ -1083,3 +1083,56 @@ test("requesting a different topic with no valid alternative preserves the exist
   const state = generateMissionForGoal({ ...EMPTY_STATE, goals: [learningGoal] }, learningGoal.id, "2026-08-24");
   assert.equal(replaceActiveMissionInState(state, state.missions[0].id, "2026-08-24", "different-topic"), state);
 });
+
+
+test("early retrieval preserves the original interval anchor through reload and the next due review", () => {
+  const learningGoal = goal({ learningTopics: [topic("logic", "comfortable", {
+    lastStudiedAt: "2026-08-20T12:00:00.000Z", nextReviewDate: "2026-09-03",
+    successCount: 2, reviewAnchorDays: 14,
+  })] });
+  const feedback: MissionFeedback = {
+    difficulty: "about-right", confidence: 5, reasons: ["independent"], submittedAt: "2026-08-24T12:05:00.000Z",
+  };
+  const early = { ...generatedMission(learningGoal), status: "completed" as const, completedAt: "2026-08-24T12:00:00.000Z" };
+  const updated = applyFeedbackToGoal(learningGoal, early, feedback);
+  const reloaded = { ...updated, learningTopics: normalizeLearningTopics(updated.id, updated.subject, updated.learningTopics) };
+  assert.equal(reloaded.learningTopics[0].reviewAnchorDays, 14);
+  assert.equal(reloaded.learningTopics[0].nextReviewDate, "2026-09-03");
+  const due = { ...generatedMission(reloaded, reloaded.learningTopics[0], "2026-09-03"), status: "completed" as const, completedAt: "2026-09-03T12:00:00.000Z" };
+  const result = applyFeedbackToGoal(reloaded, due, { ...feedback, submittedAt: "2026-09-03T12:05:00.000Z" });
+  assert.equal(result.learningTopics[0].nextReviewDate, "2026-10-01");
+  assert.equal(result.learningTopics[0].reviewAnchorDays, 28);
+});
+
+test("extra successful attempts on the same day cannot inflate mastery or postpone review", () => {
+  const learningGoal = goal({ learningTopics: [topic("logic", "learning", {
+    mastery: 45, lastStudiedAt: "2026-08-24T12:00:00.000Z", nextReviewDate: "2026-08-25",
+    reviewAnchorDays: 1, successCount: 2,
+  })] });
+  const mission = { ...generatedMission(learningGoal), status: "completed" as const, completedAt: "2026-08-24T15:00:00.000Z" };
+  const result = applyFeedbackToGoal(learningGoal, mission, {
+    difficulty: "about-right", confidence: 5, reasons: ["independent"], submittedAt: "2026-08-24T15:05:00.000Z",
+  });
+  assert.equal(result.learningTopics[0].mastery, 45);
+  assert.equal(result.learningTopics[0].successCount, 2);
+  assert.equal(result.learningTopics[0].nextReviewDate, "2026-08-25");
+});
+
+test("unrelated weekly focus cannot redirect a selected topic", () => {
+  const learningGoal = goal();
+  const selected = learningGoal.learningTopics[0];
+  const mission = generateDailyMission(learningGoal, "standard", "2026-08-24", undefined, true, {
+    target: targetFor(learningGoal, selected, "practice"),
+    review: { id: "review-unrelated", goalId: learningGoal.id, weekStart: "2026-08-24", win: "", obstacle: "", nextFocus: "Binary search trees", nextMissionPace: "standard", createdAt: "2026-08-24T09:00:00.000Z" },
+  });
+  assert.doesNotMatch(mission.steps[0].instruction, /Focus this session on Binary search trees/i);
+});
+
+test("beginner review does not tell the learner to consult a worked example before retrieval", () => {
+  const learningGoal = goal({ currentLevel: "beginner" });
+  const selected = learningGoal.learningTopics[0];
+  const mission = generateDailyMission(learningGoal, "standard", "2026-08-24", undefined, true,
+    { target: targetFor(learningGoal, selected, "review") });
+  assert.match(mission.steps[0].instruction, /consult worked examples only during correction/i);
+  assert.doesNotMatch(mission.steps[0].instruction, /inspect one fully worked example before/i);
+});

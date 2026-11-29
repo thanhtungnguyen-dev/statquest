@@ -22,20 +22,22 @@ function clip(value: string, maximum = 190): string {
     : `${normalized.slice(0, maximum - 1).trimEnd()}…`;
 }
 
+function validDateKey(year: number, month: number, day: number): string | null {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) return null;
+  return [String(year), String(month).padStart(2, "0"), String(day).padStart(2, "0")].join("-");
+}
+
 function explicitDateKey(value: string): string | null {
   const iso = value.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
-  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  if (iso) return validDateKey(Number(iso[1]), Number(iso[2]), Number(iso[3]));
 
   const named = value.match(
-    /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?[,]?\s+20\d{2}\b/i,
+    /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?[,]?\s+(20\d{2})\b/i,
   );
   if (!named) return null;
-  const parsed = new Date(named[0].replace(/(st|nd|rd|th)/i, ""));
-  if (!Number.isFinite(parsed.getTime())) return null;
-  const year = parsed.getFullYear();
-  const month = String(parsed.getMonth() + 1).padStart(2, "0");
-  const day = String(parsed.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  return validDateKey(Number(named[3]), months.indexOf(named[1].slice(0, 3).toLowerCase()) + 1, Number(named[2]));
 }
 
 function parseStructuredLine(line: string): ParsedDetail | null {
@@ -99,7 +101,7 @@ export function extractCourseDetails(
     const lines = file.extractedText
       .split(/\n+|(?<=[.!?])\s+/)
       .map((line) => line.trim())
-      .filter((line) => line.length >= 12 && line.length <= 360);
+      .filter((line) => line.length >= 8 && line.length <= 360);
 
     for (const [index, line] of lines.entries()) {
       const parsed = parseStructuredLine(line);
@@ -131,9 +133,17 @@ export function mergeExtractedCourseDetails(
       !refreshedFileIds.has(detail.sourceReference.fileId),
   );
   const extracted = extractCourseDetails(files);
-  const currentById = new Map(current.map((detail) => [detail.id, detail]));
+  const bySource = new Map(current
+    .filter((detail) => detail.sourceReference.fileId !== replacedFileId)
+    .map((detail) => [JSON.stringify([detail.sourceReference.fileId, detail.kind, detail.sourceReference.excerpt]), detail]));
   return [
     ...retained,
-    ...extracted.map((detail) => currentById.get(detail.id) ?? detail),
+    ...extracted.map((detail) => {
+      const previous = bySource.get(JSON.stringify([detail.sourceReference.fileId, detail.kind, detail.sourceReference.excerpt]));
+      // Line positions can change. Preserve learner edits and confirmation
+      // only for identical source content, never for a different fact at the
+      // same line index.
+      return previous ? { ...detail, title: previous.title, date: previous.date, confirmed: previous.confirmed } : detail;
+    }),
   ];
 }

@@ -117,39 +117,42 @@ export function syncLearningTopics(
   courseDetails: CourseDetail[],
 ): LearningTopic[] {
   const normalized = normalizeLearningTopics(goalId, subject, current);
-  const byTitle = new Map(
-    normalized.map((topic, index) => [topic.title.toLocaleLowerCase(), index]),
-  );
+  const sourceMatches = (topic: LearningTopic, detail: CourseDetail) =>
+    topic.sourceReferences.some((reference) => reference.fileId === detail.sourceReference.fileId &&
+      reference.excerpt === detail.sourceReference.excerpt);
+  const taskTopic = (topic: LearningTopic) => topic.id.includes(":task") ||
+    courseDetails.some((detail) => detail.kind === "task" && sourceMatches(topic, detail));
+  const usedIds = new Set(normalized.map((topic) => topic.id));
 
   for (const detail of courseDetails) {
-    if (!detail.confirmed || (detail.kind !== "topic" && detail.kind !== "outcome")) {
-      continue;
-    }
-    const key = detail.title.toLocaleLowerCase();
-    const existingIndex = byTitle.get(key);
-    if (existingIndex !== undefined) {
+    if (!detail.confirmed || detail.kind === "assessment" || !detail.title.trim()) continue;
+    const isTask = detail.kind === "task";
+    const key = detail.title.trim().toLocaleLowerCase();
+    const exact = normalized.findIndex((topic) => sourceMatches(topic, detail) && taskTopic(topic) === isTask);
+    const existingIndex = exact >= 0 ? exact : isTask ? -1 : normalized.findIndex((topic) =>
+      !taskTopic(topic) && topic.title.toLocaleLowerCase() === key);
+    if (existingIndex >= 0) {
       const existing = normalized[existingIndex];
-      if (
-        !existing.sourceReferences.some(
-          (reference) =>
-            reference.fileId === detail.sourceReference.fileId &&
-            reference.excerpt === detail.sourceReference.excerpt,
-        )
-      ) {
-        normalized[existingIndex] = {
-          ...existing,
-          sourceReferences: [...existing.sourceReferences, detail.sourceReference],
-        };
-      }
+      normalized[existingIndex] = {
+        ...existing,
+        title: exact >= 0 && existing.sourceReferences.length === 1 ? detail.title.trim() : existing.title,
+        sourceReferences: sourceMatches(existing, detail)
+          ? existing.sourceReferences : [...existing.sourceReferences, detail.sourceReference],
+      };
       continue;
     }
-    const topic: LearningTopic = {
+    const baseId = "learning-topic:" + detail.id;
+    let id = baseId;
+    let ordinal = 2;
+    // A replaced document may reuse a line index. Never collide with a
+    // historical topic ID or transfer its mastery to a different fact.
+    while (usedIds.has(id)) id = baseId + ":v" + ordinal++;
+    usedIds.add(id);
+    normalized.push({
       ...defaultTopic(goalId, detail.title),
-      id: `learning-topic:${detail.id}`,
+      id,
       sourceReferences: [detail.sourceReference],
-    };
-    normalized.push(topic);
-    byTitle.set(key, normalized.length - 1);
+    });
   }
 
   return normalized;

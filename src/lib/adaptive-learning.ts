@@ -71,6 +71,7 @@ type GoalHistory = {
   latestCompletedMission: Map<string, DailyMission>;
   skipsToday: Map<string, number>;
   focusMinutesToday: number;
+  completedSourceFacts: Set<string>;
 };
 
 function indexHistory(state: StatQuestState, today: string): Map<string, GoalHistory> {
@@ -81,7 +82,7 @@ function indexHistory(state: StatQuestState, today: string): Map<string, GoalHis
     if (!entry) {
       entry = {
         lastCompletion: new Map(), latestActivity: null, studyDays: new Set(), latestReview: null,
-        latestCompletedMission: new Map(), skipsToday: new Map(), focusMinutesToday: 0,
+        latestCompletedMission: new Map(), skipsToday: new Map(), focusMinutesToday: 0, completedSourceFacts: new Set(),
       };
       index.set(id, entry);
     }
@@ -102,8 +103,13 @@ function indexHistory(state: StatQuestState, today: string): Map<string, GoalHis
     if (mission.status !== "completed") continue;
     const date = mission.completedAt ? localCompletionKey(mission.completedAt) : mission.date;
     record(mission.goalId, date, mission.topicId);
-    if (!mission.topicId || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today) continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today) continue;
     const entry = get(mission.goalId);
+    const primary = mission.sourceReferences[0];
+    if (mission.learningTargetKey?.startsWith("source:") && primary) {
+      entry.completedSourceFacts.add(sourceKey(primary.fileId, primary.excerpt));
+    }
+    if (!mission.topicId) continue;
     const previous = entry.latestCompletedMission.get(mission.topicId);
     const stamp = mission.completedAt ?? mission.date;
     const previousStamp = previous?.completedAt ?? previous?.date ?? "";
@@ -271,13 +277,24 @@ function assessmentForTopic(
   return best;
 }
 
+export function isConfirmedTaskTopic(goal: LearningGoal, topic: LearningTopic): boolean {
+  return goal.courseDetails.some((detail) => detail.confirmed && detail.kind === "task" &&
+    topic.sourceReferences.some((reference) =>
+      reference.fileId === detail.sourceReference.fileId && reference.excerpt === detail.sourceReference.excerpt));
+}
+
 export function planningTopics(goal: LearningGoal): LearningTopic[] {
   const topics = goal.learningTopics ?? [];
+  const confirmed = new Set(goal.courseDetails.filter((detail) => detail.confirmed)
+    .map((detail) => sourceKey(detail.sourceReference.fileId, detail.sourceReference.excerpt)));
+  // Historical source-linked topics remain stored but cannot drive a new
+  // course-specific recommendation after their confirmation is removed.
+  const eligible = goal.courseContextReviewed ? topics.filter((topic) =>
+    topic.sourceReferences.length === 0 || topic.sourceReferences.some((reference) =>
+      confirmed.has(sourceKey(reference.fileId, reference.excerpt)))) : topics;
   const placeholderId = "learning-topic:" + goal.id + ":subject";
-  // Preserve the broad topic in storage for historical progress, but do
-  // not let an unstudied placeholder compete with specific course topics.
-  if (!topics.some((topic) => topic.id !== placeholderId && topic.sourceReferences.length > 0)) return topics;
-  return topics.filter((topic) => topic.id !== placeholderId || topic.attemptCount > 0);
+  if (!eligible.some((topic) => topic.id !== placeholderId && topic.sourceReferences.length > 0)) return eligible;
+  return eligible.filter((topic) => topic.id !== placeholderId || topic.attemptCount > 0);
 }
 
 function normalizedWords(value: string): string[] {
@@ -328,13 +345,16 @@ function rankTopic(
   history: GoalHistory | undefined,
   assessmentIndex: AssessmentIndex,
 ): RankedTarget | null {
+  const oneOffTask = isConfirmedTaskTopic(goal, topic);
+  if (oneOffTask && topic.sourceReferences.some((reference) =>
+      history?.completedSourceFacts.has(sourceKey(reference.fileId, reference.excerpt)))) return null;
   const assessment = assessmentForTopic(topic, assessmentIndex);
   const deadlineDays = goal.deadline ? daysFrom(today, goal.deadline) : Infinity;
   const urgent = (assessment && assessment.days <= POLICY.urgentDays) ||
     (deadlineDays >= 0 && deadlineDays <= POLICY.urgentDays);
   const latest = history?.latestCompletedMission.get(topic.id);
   const outcome = latest?.feedback ? classifyLearningOutcome(latest.feedback) : null;
-  const scheduledKind = missionKindForTopic(topic, today);
+  const scheduledKind: MissionKind = oneOffTask ? "practice" : missionKindForTopic(topic, today);
   const recentDate = history?.lastCompletion.get(topic.id) ?? null;
   const elapsed = recentDate === null ? Infinity : daysFrom(recentDate, today);
   const dueDate = topic.nextReviewDate ? daysFrom(today, topic.nextReviewDate) : Infinity;
@@ -345,15 +365,18 @@ function rankTopic(
       !(urgent && elapsed >= 1 && (topic.status === "weak" || topic.status === "learning"))) return null;
   // Protect retention spacing when a high-mastery topic is not due. An
   // imminent assessment or goal deadline may justify an early retrieval.
-  if ((topic.status === "comfortable" || topic.status === "mastered") &&
+  if (!oneOffTask && (topic.status === "comfortable" || topic.status === "mastered") &&
       dueDate > 0 && Number.isFinite(dueDate) && !urgent) return null;
-  const kind: MissionKind = scheduledKind !== "review" &&
+  const kind: MissionKind = !oneOffTask && scheduledKind !== "review" &&
     (topic.status === "comfortable" || topic.status === "mastered") && urgent &&
     Number.isFinite(dueDate) && dueDate > 0 ? "review" : scheduledKind;
 
   let score = 0;
   const reasons: string[] = [];
-  if (scheduledKind === "review" && topic.nextReviewDate) {
+  if (oneOffTask) {
+    score += 175;
+    reasons.push("A confirmed course requirement still needs completion");
+  } else if (scheduledKind === "review" && topic.nextReviewDate) {
     const overdue = Math.max(0, -daysFrom(today, topic.nextReviewDate));
     score += POLICY.review + Math.min(POLICY.overdueCap, overdue);
     reasons.push(overdue > 0 ? `Review overdue by ${overdue} days` : "Review due today");

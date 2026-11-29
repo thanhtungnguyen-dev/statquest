@@ -24,6 +24,7 @@ import {
   type AdaptiveTarget,
 } from "./adaptive-learning.ts";
 import { missionKindForTopic } from "./learning-map.ts";
+import { referencePlanningIssue } from "./study-records.ts";
 
 export type LearnerContext = Pick<
   LocalProfile,
@@ -669,20 +670,11 @@ function groundedMissionContent(
   excludedLearningTargetKeys: string[] = [],
   allowCompletedTarget = false,
 ): GroundedMissionContent | null {
-  if (goal.referenceFiles.some((file) => file.status === "extracting")) {
-    throw new MissionGenerationError(
-      "Reference files are still being read. Wait for every file to show Ready before generating the mission.",
-    );
-  }
-
+  const issue = referencePlanningIssue(goal);
+  if (issue) throw new MissionGenerationError(issue);
   const readyFiles = goal.referenceFiles.filter(
     (file) => file.status === "ready" && file.extractedText.trim(),
   );
-  if (readyFiles.length === 0) {
-    throw new MissionGenerationError(
-      "The connected files do not contain enough readable course detail to build an accurate mission. Replace the failed file or add a clearer syllabus, assignment, lecture note, or practice sheet.",
-    );
-  }
 
   // Reviewed goals use the approved structured facts directly, not an
   // arbitrary top-N subset of raw text. Older goals retain their legacy path.
@@ -1410,7 +1402,7 @@ export function missionGenerationIssue(
   if (state.missions.filter((mission) => mission.status === "active").length >= MAX_ACTIVE_MISSIONS) {
     return "You already have 5 active missions. Complete one before generating another.";
   }
-  return null;
+  return referencePlanningIssue(goal);
 }
 
 function recentTopicFeedback(

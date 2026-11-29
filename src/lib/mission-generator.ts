@@ -18,6 +18,7 @@ import type {
 import { effectiveMood } from "./progress.ts";
 import {
   cognitiveDifficultyForTarget,
+  isConfirmedTaskTopic,
   planningTopics,
   selectNextTargetForGoal,
   type AdaptiveTarget,
@@ -644,6 +645,11 @@ function confirmedSourceCandidates(
     const candidate = candidateFromExcerpt(detail.sourceReference, subjectWords, sourceIndex);
     if (candidate) {
       candidates.push(candidate);
+    } else if (detail.kind === "task" && detail.title.trim()) {
+      candidates.push({
+        reference: detail.sourceReference, kind: "requirement",
+        fact: detail.title.trim(), score: 12 - sourceIndex * 0.001, index: sourceIndex,
+      });
     } else if ((detail.kind === "topic" || detail.kind === "outcome") && detail.title.trim()) {
       // Valid confirmed short topics (e.g. BFS, SQL) must not disappear
       // because a generic text-recognition heuristic requires long words.
@@ -1423,7 +1429,7 @@ function deliberatePracticeTarget(
   // Automatic recommendations respect the cooldown. A learner explicitly
   // requesting extra work can still practice a fresh example, not repeat a
   // completed concrete assignment or silently restart a beginner mission.
-  const candidates = [...planningTopics(goal)].sort((a, b) =>
+  const candidates = planningTopics(goal).filter((topic) => !isConfirmedTaskTopic(goal, topic)).sort((a, b) =>
     a.mastery - b.mastery || a.attemptCount - b.attemptCount || a.id.localeCompare(b.id));
   const topic = candidates[0];
   if (!topic) return null;
@@ -1548,9 +1554,9 @@ export function replaceActiveMissionInState(
     adjustment === "review" ? "review" : original.kind,
   );
   if (adjustment === "different-topic" || adjustment === undefined) {
-    target =
-      selectNextTargetForGoal(state, goal.id, dateKey, original.topicId ?? undefined) ??
-      target;
+    const alternative = selectNextTargetForGoal(state, goal.id, dateKey, original.topicId ?? undefined);
+    if (adjustment === "different-topic" && !alternative) return state;
+    target = alternative ?? target;
   }
   if (adjustment === "more-challenge" && target && topic) {
     target = {

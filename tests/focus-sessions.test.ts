@@ -289,3 +289,19 @@ test("weekly target counts unique linked local dates and shares study-day streak
   const weekDate = new Date(2026, 7, 25, 12);
   assert.deepEqual(weeklyStudyDates(state, GOAL.id, weekDate), ["2026-08-24", "2026-08-25"]);
 });
+
+
+test("a ready Focus timer cannot be confirmed with an earlier completion timestamp", () => {
+  const startedAt = localTime(24);
+  const end = Date.parse(startedAt) + 25 * 60_000;
+  const started = startFocusSessionInState({ ...EMPTY_STATE, goals: [GOAL] }, "25/5", GOAL.id, startedAt, "timer");
+  const ready = advanceFocusSessions(started, end);
+  assert.equal(completeFocusSessionInState(ready, "timer", new Date(end - 1).toISOString()), ready);
+  assert.equal(completeFocusSessionInState(ready, "timer", "invalid"), ready);
+  assert.equal(completeFocusSessionInState(ready, "timer", new Date(end).toISOString()).totalXp, 5);
+});
+
+test("duplicate Focus session IDs cannot overwrite or duplicate a previous timer", () => {
+  const finished = finishFocus({ ...EMPTY_STATE, goals: [GOAL] }, "same-id", 24, 0);
+  assert.equal(startFocusSessionInState(finished, "25/5", GOAL.id, localTime(25), "same-id"), finished);
+});

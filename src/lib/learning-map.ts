@@ -71,6 +71,9 @@ export function normalizeLearningTopics(
         typeof raw.lastStudiedAt === "string" ? raw.lastStudiedAt : null,
       nextReviewDate:
         typeof raw.nextReviewDate === "string" ? raw.nextReviewDate : null,
+      ...(typeof raw.reviewAnchorDays === "number" && Number.isFinite(raw.reviewAnchorDays) &&
+        raw.reviewAnchorDays >= 1 && raw.reviewAnchorDays <= 30
+        ? { reviewAnchorDays: Math.round(raw.reviewAnchorDays) } : {}),
       attemptCount,
       successCount: bounded(
         raw.successCount ?? 0,
@@ -117,28 +120,49 @@ export function syncLearningTopics(
   courseDetails: CourseDetail[],
 ): LearningTopic[] {
   const normalized = normalizeLearningTopics(goalId, subject, current);
-  const sourceMatches = (topic: LearningTopic, detail: CourseDetail) =>
-    topic.sourceReferences.some((reference) => reference.fileId === detail.sourceReference.fileId &&
-      reference.excerpt === detail.sourceReference.excerpt);
-  const taskTopic = (topic: LearningTopic) => topic.id.includes(":task") ||
-    courseDetails.some((detail) => detail.kind === "task" && sourceMatches(topic, detail));
+  const sourceKey = (reference: LearningTopic["sourceReferences"][number]) =>
+    JSON.stringify([reference.fileId, reference.excerpt]);
+  const taskKeys = new Set(courseDetails.filter((detail) => detail.kind === "task")
+    .map((detail) => sourceKey(detail.sourceReference)));
+  const taskTopic = (topic: LearningTopic) => /:task(?::v\d+)?$/.test(topic.id) ||
+    topic.sourceReferences.some((reference) => taskKeys.has(sourceKey(reference)));
+  const bySource = new Map<string, number>();
+  const byTitle = new Map<string, number>();
+  const keyFor = (isTask: boolean, reference: LearningTopic["sourceReferences"][number]) =>
+    (isTask ? "task:" : "concept:") + sourceKey(reference);
   const usedIds = new Set(normalized.map((topic) => topic.id));
-
+  const indexTopic = (topic: LearningTopic, index: number, isTask: boolean) => {
+    for (const reference of topic.sourceReferences) {
+      const key = keyFor(isTask, reference);
+      if (!bySource.has(key)) bySource.set(key, index);
+    }
+    const title = topic.title.trim().toLocaleLowerCase();
+    if (!isTask && !byTitle.has(title)) byTitle.set(title, index);
+  };
+  normalized.forEach((topic, index) => indexTopic(topic, index, taskTopic(topic)));
   for (const detail of courseDetails) {
     if (!detail.confirmed || detail.kind === "assessment" || !detail.title.trim()) continue;
     const isTask = detail.kind === "task";
     const key = detail.title.trim().toLocaleLowerCase();
-    const exact = normalized.findIndex((topic) => sourceMatches(topic, detail) && taskTopic(topic) === isTask);
-    const existingIndex = exact >= 0 ? exact : isTask ? -1 : normalized.findIndex((topic) =>
-      !taskTopic(topic) && topic.title.toLocaleLowerCase() === key);
-    if (existingIndex >= 0) {
+    const exact = bySource.get(keyFor(isTask, detail.sourceReference));
+    const existingIndex = exact ?? (isTask ? undefined : byTitle.get(key));
+    if (existingIndex !== undefined) {
       const existing = normalized[existingIndex];
-      normalized[existingIndex] = {
+      const title = exact !== undefined && existing.sourceReferences.length === 1
+        ? detail.title.trim() : existing.title;
+      if (!isTask && title !== existing.title &&
+          byTitle.get(existing.title.trim().toLocaleLowerCase()) === existingIndex) {
+        byTitle.delete(existing.title.trim().toLocaleLowerCase());
+      }
+      const updated = {
         ...existing,
-        title: exact >= 0 && existing.sourceReferences.length === 1 ? detail.title.trim() : existing.title,
-        sourceReferences: sourceMatches(existing, detail)
+        title,
+        sourceReferences: existing.sourceReferences.some((reference) =>
+          sourceKey(reference) === sourceKey(detail.sourceReference))
           ? existing.sourceReferences : [...existing.sourceReferences, detail.sourceReference],
       };
+      normalized[existingIndex] = updated;
+      indexTopic(updated, existingIndex, isTask);
       continue;
     }
     const baseId = "learning-topic:" + detail.id;
@@ -148,11 +172,13 @@ export function syncLearningTopics(
     // historical topic ID or transfer its mastery to a different fact.
     while (usedIds.has(id)) id = baseId + ":v" + ordinal++;
     usedIds.add(id);
-    normalized.push({
+    const topic = {
       ...defaultTopic(goalId, detail.title),
       id,
       sourceReferences: [detail.sourceReference],
-    });
+    };
+    normalized.push(topic);
+    indexTopic(topic, normalized.length - 1, isTask);
   }
 
   return normalized;
@@ -240,27 +266,31 @@ function calendarDistance(from: string, to: string): number {
   return ordinal(to) - ordinal(from);
 }
 
-function reviewIntervalDays(
+function reviewSchedule(
   quality: LearningOutcomeQuality,
-  successCount: number,
   topic: LearningTopic,
   studiedDate: string,
-): number {
-  if (quality === "weak") return 1;
-  if (quality === "assisted") return 2;
-  if (quality === "success") return Math.min(7, 3 + successCount);
-
-  // Use the previous successful interval, not lifetime success count.
-  // A lapse or assisted result resets long intervals, and practicing
-  // before a scheduled review cannot double the interval prematurely.
-  const previous = topic.lastStudiedAt && topic.nextReviewDate
-    ? calendarDistance(localDateKey(topic.lastStudiedAt), topic.nextReviewDate)
-    : 0;
-  if (!Number.isFinite(previous) || previous < 7 || topic.status === "weak") return 7;
-  if (topic.nextReviewDate && topic.nextReviewDate > studiedDate) {
-    return Math.max(1, Math.min(30, calendarDistance(studiedDate, topic.nextReviewDate)));
+  sameDay: boolean,
+): { date: string; anchor: number } {
+  const previous = topic.reviewAnchorDays ?? (topic.lastStudiedAt && topic.nextReviewDate
+    ? calendarDistance(localDateKey(topic.lastStudiedAt), topic.nextReviewDate) : 0);
+  const anchor = Number.isFinite(previous) ? Math.max(0, Math.min(30, previous)) : 0;
+  const schedule = (days: number) => ({ date: addLocalDays(studiedDate, days), anchor: days });
+  if (quality === "weak") return schedule(1);
+  if (quality === "assisted") {
+    if (sameDay && topic.nextReviewDate && topic.nextReviewDate <= addLocalDays(studiedDate, 2) &&
+        topic.nextReviewDate > studiedDate) return { date: topic.nextReviewDate, anchor: Math.max(1, anchor) };
+    return schedule(2);
   }
-  return Math.min(30, previous * 2);
+  // Successful early retrieval never postpones the existing appointment.
+  // Keep the original interval anchor so subsequent on-time review can
+  // still grow it correctly, even after an intervening early practice.
+  if (topic.nextReviewDate && topic.nextReviewDate > studiedDate) {
+    return { date: topic.nextReviewDate, anchor: Math.max(1, anchor) };
+  }
+  if (sameDay) return schedule(1);
+  if (quality === "success") return schedule(Math.max(3, Math.min(7, anchor + 1)));
+  return schedule(anchor < 7 || topic.status === "weak" ? 7 : Math.min(30, anchor * 2));
 }
 
 export function applyFeedbackToGoal(
@@ -279,11 +309,15 @@ export function applyFeedbackToGoal(
   if (target.lastStudiedAt && studiedTime < Date.parse(target.lastStudiedAt)) return goal;
   const studiedDate = localDateKey(studiedAt);
   const quality = classifyLearningOutcome(feedback);
-  const mastery = bounded(target.mastery + masteryDelta(quality, feedback));
+  const sameDay = target.lastStudiedAt !== null && localDateKey(target.lastStudiedAt) === studiedDate;
+  const delta = masteryDelta(quality, feedback);
+  // Repeated same-day successes are useful practice, not independent
+  // retention evidence. Do not award repeated positive mastery gains.
+  const mastery = bounded(target.mastery + (sameDay ? Math.min(0, delta) : delta));
   const successCount =
     target.successCount +
-    (quality === "success" || quality === "strong-success" ? 1 : 0);
-  const interval = reviewIntervalDays(quality, successCount, target, studiedDate);
+    (!sameDay && (quality === "success" || quality === "strong-success") ? 1 : 0);
+  const schedule = reviewSchedule(quality, target, studiedDate, sameDay);
 
   return {
     ...goal,
@@ -297,7 +331,8 @@ export function applyFeedbackToGoal(
                 ? "weak"
                 : topicStatus(mastery, topic.attemptCount + 1),
             lastStudiedAt: studiedAt,
-            nextReviewDate: addLocalDays(studiedDate, interval),
+            nextReviewDate: schedule.date,
+            reviewAnchorDays: schedule.anchor,
             attemptCount: topic.attemptCount + 1,
             successCount,
           }

@@ -25,14 +25,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Dependency vulnerability report
-        # Preserve diagnostics even if an existing advisory is unresolved.
-        # Do not claim a clean security gate from a successful build.
-        run: |
-          npm audit --json > "$RUNNER_TEMP/statquest-audit.json" || true
-          node --input-type=module -e 'import fs from "node:fs"; const a=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/statquest-audit.json","utf8")); console.log(JSON.stringify({metadata:a.metadata,vulnerabilities:a.vulnerabilities,error:a.error},null,2));'
-          npm audit --omit=dev --json > "$RUNNER_TEMP/statquest-production-audit.json" || true
-          node --input-type=module -e 'import fs from "node:fs"; const a=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/statquest-production-audit.json","utf8")); console.log("PRODUCTION AUDIT", JSON.stringify({metadata:a.metadata,vulnerabilities:a.vulnerabilities,error:a.error},null,2));'
+      - name: Audit dependencies (high and critical gate)
+        run: npm audit --audit-level=high
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=moderate
 
       - name: Type check
         run: npm run typecheck
@@ -43,37 +40,10 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Regression tests in learner time zones
+        run: |
+          TZ=America/Edmonton node --no-warnings --experimental-strip-types --test tests/adaptive-learning.test.ts tests/progress.test.ts tests/focus-sessions.test.ts tests/storage.test.ts
+          TZ=Asia/Ho_Chi_Minh node --no-warnings --experimental-strip-types --test tests/adaptive-learning.test.ts tests/progress.test.ts tests/focus-sessions.test.ts tests/storage.test.ts
+
       - name: Build application
         run: npm run build
-
-  dependency-resolution-preview:
-    permissions:
-      contents: read
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Resolve patched dependency graph without executing package scripts
-        run: |
-          cp package-lock.json "$RUNNER_TEMP/original-lock.json"
-          npm install --package-lock-only --ignore-scripts --save-exact next@16.4.6
-          npm install --package-lock-only --ignore-scripts --save-dev --save-exact eslint-config-next@16.4.6
-          npm audit fix --package-lock-only --ignore-scripts || true
-          npm audit --json > "$RUNNER_TEMP/resolved-audit.json" || true
-          node --input-type=module <<'NODE'
-          import fs from 'node:fs';
-          import crypto from 'node:crypto';
-          const read = (p) => JSON.parse(fs.readFileSync(p,'utf8'));
-          const old = read(process.env.RUNNER_TEMP + '/original-lock.json');
-          const now = read('package-lock.json');
-          const delta = {};
-          for (const key of new Set([...Object.keys(old.packages), ...Object.keys(now.packages)])) {
-            if (JSON.stringify(old.packages[key]) !== JSON.stringify(now.packages[key])) delta[key] = now.packages[key] ?? null;
-          }
-          const payload = JSON.stringify({manifest:read('package.json'), delta, audit:read(process.env.RUNNER_TEMP+'/resolved-audit.json').metadata});
-          const encoded = Buffer.from(payload).toString('base64');
-          console.log('RESOLUTION_SHA256=' + crypto.createHash('sha256').update(payload).digest('hex'));
-          for (let i=0;i<encoded.length;i+=4000) console.log('RESOLUTION_CHUNK=' + encoded.slice(i,i+4000));
-          NODE

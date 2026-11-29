@@ -701,7 +701,7 @@ function groundedMissionContent(
         !["and", "the", "for", "with", "of", "in", "to", "on"].includes(word));
   const targetWords = [...new Set(topicWords(targetTopic?.title ?? ""))];
   const targetedCandidates = availableCandidates.filter((candidate) => {
-    if (!targetFileIds.has(candidate.reference.fileId)) return false;
+    if (targetFileIds.size > 0 && !targetFileIds.has(candidate.reference.fileId)) return false;
     if (targetTopic?.sourceReferences.some((reference) =>
       reference.fileId === candidate.reference.fileId && reference.excerpt === candidate.reference.excerpt)) return true;
     const words = new Set(topicWords(candidate.fact + " " + candidate.reference.excerpt));
@@ -715,9 +715,12 @@ function groundedMissionContent(
       targetedCandidates.length === 0) {
     return null;
   }
-  const candidates = targetedCandidates.length > 0
-    ? targetedCandidates
-    : availableCandidates;
+  const exactTask = targetedCandidates.find((candidate) =>
+    concreteTaskKey(candidate) !== null && targetTopic?.sourceReferences.some((reference) =>
+      reference.fileId === candidate.reference.fileId && reference.excerpt === candidate.reference.excerpt));
+  const candidates = exactTask
+    ? [exactTask, ...targetedCandidates.filter((candidate) => candidate !== exactTask)]
+    : targetedCandidates.length > 0 ? targetedCandidates : availableCandidates;
 
   const primary = candidates[0];
   const contextualCandidates = candidates.filter(

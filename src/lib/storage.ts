@@ -357,9 +357,19 @@ function upgradePreviousState(previous: PreviousState): StatQuestState {
 export function loadState(storage: Storage): StatQuestState {
   const catalog = readCatalog(storage);
   if (catalog) {
-    if (!catalog.selectedProfileId) return EMPTY_STATE;
+    if (!catalog.selectedProfileId || !catalog.profileIds.includes(catalog.selectedProfileId)) return EMPTY_STATE;
     const selected = readProfileState(storage, catalog.selectedProfileId);
     if (selected) return selected;
+    // A global mirror is a recovery source only for the SAME profile.
+    // Never recover another profile or an unrelated legacy snapshot.
+    const mirror = storage.getItem(STORAGE_KEY);
+    if (mirror) {
+      try {
+        const recovered = normalizeState(JSON.parse(mirror) as Partial<StatQuestState>);
+        if (recovered.profile?.id === catalog.selectedProfileId) return recovered;
+      } catch { /* preserve invalid snapshots for manual recovery */ }
+    }
+    return EMPTY_STATE;
   }
 
   const saved = storage.getItem(STORAGE_KEY);
@@ -437,11 +447,10 @@ export function saveState(storage: Storage, state: StatQuestState): void {
   if (!state.profile) return;
 
   const normalized = normalizeState(state);
-  storage.setItem(STORAGE_KEY, JSON.stringify(normalized));
-  storage.setItem(
-    profileStateKey(normalized.profile!.id),
-    JSON.stringify(normalized),
-  );
+  const serialized = JSON.stringify(normalized);
+  // Persist the authoritative per-profile copy before changing the mirror.
+  storage.setItem(profileStateKey(normalized.profile!.id), serialized);
+  storage.setItem(STORAGE_KEY, serialized);
 
   const catalog = readCatalog(storage) ?? {
     version: 1,
@@ -496,7 +505,9 @@ export function deleteLocalProfile(
 
   storage.removeItem(profileStateKey(profileId));
   const profileIds = catalog.profileIds.filter((id) => id !== profileId);
-  const selectedProfileId = profileIds[0] ?? null;
+  const selectedProfileId = catalog.selectedProfileId !== profileId &&
+    catalog.selectedProfileId !== null && profileIds.includes(catalog.selectedProfileId)
+    ? catalog.selectedProfileId : profileIds[0] ?? null;
   saveCatalog(storage, { version: 1, selectedProfileId, profileIds });
 
   if (!selectedProfileId) {

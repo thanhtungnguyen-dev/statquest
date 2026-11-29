@@ -110,6 +110,8 @@ export interface LearningTopic {
   mastery: number;
   lastStudiedAt: string | null;
   nextReviewDate: string | null;
+  /** Last scheduled interval, preserved during early retrieval. Optional for legacy profiles. */
+  reviewAnchorDays?: number;
   attemptCount: number;
   successCount: number;
   sourceReferences: MissionSourceReference[];

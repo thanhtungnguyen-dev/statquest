@@ -180,49 +180,75 @@ function detailIndex(detail: CourseDetail): number | null {
   return match ? Number(match[1]) : null;
 }
 
-function assessmentForTopic(
-  goal: LearningGoal,
-  topic: LearningTopic,
-  today: string,
-): { detail: CourseDetail; days: number } | null {
-  const sourceFileIds = new Set(
-    topic.sourceReferences.map((reference) => reference.fileId),
-  );
-  const topicDetail = goal.courseDetails.find(
-    (detail) =>
-      detail.confirmed &&
-      detail.kind !== "assessment" &&
-      topic.sourceReferences.some(
-        (reference) =>
-          reference.fileId === detail.sourceReference.fileId &&
-          reference.excerpt === detail.sourceReference.excerpt,
-      ),
-  );
-  const topicIndex = topicDetail ? detailIndex(topicDetail) : null;
+type UpcomingAssessment = { detail: CourseDetail; days: number };
+type AssessmentIndex = {
+  topicPositions: Map<string, number[]>;
+  assessments: Map<string, Map<number, UpcomingAssessment[]>>;
+};
 
-  return (
-    goal.courseDetails
-      .filter((detail) => {
-        if (
-          !detail.confirmed ||
-          detail.kind !== "assessment" ||
-          !detail.date ||
-          !sourceFileIds.has(detail.sourceReference.fileId)
-        ) {
-          return false;
+function sourceKey(fileId: string, excerpt: string): string {
+  return JSON.stringify([fileId, excerpt]);
+}
+
+function indexAssessments(goal: LearningGoal, today: string): AssessmentIndex {
+  const topicPositions = new Map<string, number[]>();
+  const assessments = new Map<string, Map<number, UpcomingAssessment[]>>();
+  for (const detail of goal.courseDetails) {
+    if (!detail.confirmed) continue;
+    const position = detailIndex(detail);
+    if (position === null) continue;
+    const { fileId, excerpt } = detail.sourceReference;
+    if (detail.kind !== "assessment") {
+      const key = sourceKey(fileId, excerpt);
+      const positions = topicPositions.get(key) ?? [];
+      positions.push(position);
+      topicPositions.set(key, positions);
+      continue;
+    }
+    if (!detail.date) continue;
+    const days = daysFrom(today, detail.date);
+    if (!Number.isFinite(days) || days < 0 || days > 14) continue;
+    const byPosition = assessments.get(fileId) ?? new Map<number, UpcomingAssessment[]>();
+    const candidates = byPosition.get(position) ?? [];
+    candidates.push({ detail, days });
+    byPosition.set(position, candidates);
+    assessments.set(fileId, byPosition);
+  }
+  return { topicPositions, assessments };
+}
+
+function assessmentForTopic(
+  topic: LearningTopic,
+  index: AssessmentIndex,
+): UpcomingAssessment | null {
+  let best: UpcomingAssessment | null = null;
+  for (const reference of topic.sourceReferences) {
+    const positions = index.topicPositions.get(sourceKey(reference.fileId, reference.excerpt)) ?? [];
+    const assessments = index.assessments.get(reference.fileId);
+    if (!assessments) continue;
+    // Local proximity is a heuristic, but positions are comparable only
+    // within the same document. Inspect every confirmed topic reference.
+    for (const position of positions) {
+      for (let offset = -3; offset <= 3; offset += 1) {
+        for (const candidate of assessments.get(position + offset) ?? []) {
+          if (!best || candidate.days < best.days ||
+            (candidate.days === best.days && candidate.detail.id.localeCompare(best.detail.id) < 0)) {
+            best = candidate;
+          }
         }
-        const assessmentIndex = detailIndex(detail);
-        return (
-          topicIndex !== null &&
-          assessmentIndex !== null &&
-          Math.abs(topicIndex - assessmentIndex) <= 3
-        );
-      })
-      .map((detail) => ({ detail, days: daysFrom(today, detail.date!) }))
-      .filter(({ days }) => days >= 0 && days <= 14)
-      .sort((left, right) => left.days - right.days || left.detail.id.localeCompare(right.detail.id))[0] ??
-    null
-  );
+      }
+    }
+  }
+  return best;
+}
+
+export function planningTopics(goal: LearningGoal): LearningTopic[] {
+  const topics = goal.learningTopics ?? [];
+  const placeholderId = "learning-topic:" + goal.id + ":subject";
+  // Preserve the broad topic in storage for historical progress, but do
+  // not let an unstudied placeholder compete with specific course topics.
+  if (!topics.some((topic) => topic.id !== placeholderId && topic.sourceReferences.length > 0)) return topics;
+  return topics.filter((topic) => topic.id !== placeholderId || topic.attemptCount > 0);
 }
 
 function normalizedWords(value: string): string[] {
@@ -271,6 +297,7 @@ function rankTopic(
   topic: LearningTopic,
   today: string,
   history: GoalHistory | undefined,
+  assessmentIndex: AssessmentIndex,
 ): RankedTarget | null {
   const kind = missionKindForTopic(topic, today);
   const recentDate = history?.lastCompletion.get(topic.id) ?? null;
@@ -303,7 +330,7 @@ function rankTopic(
     reasons.push("Apply what you already know");
   }
 
-  const assessment = assessmentForTopic(goal, topic, today);
+  const assessment = assessmentForTopic(topic, assessmentIndex);
   if (assessment) {
     score += 150 - assessment.days * 7;
     const label =
@@ -358,9 +385,10 @@ function bestForGoal(
   excludeTopicId?: string,
 ): RankedTarget | null {
   let best: RankedTarget | null = null;
-  for (const topic of goal.learningTopics ?? []) {
+  const assessments = indexAssessments(goal, today);
+  for (const topic of planningTopics(goal)) {
     if (topic.id === excludeTopicId) continue;
-    const candidate = rankTopic(state, goal, topic, today, history);
+    const candidate = rankTopic(state, goal, topic, today, history, assessments);
     if (candidate && (!best || candidate.score > best.score ||
       (candidate.score === best.score && candidate.topicId.localeCompare(best.topicId) < 0))) {
       best = candidate;

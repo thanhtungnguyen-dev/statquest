@@ -96,7 +96,7 @@ Contextual adjustments are additive:
 | Weekly study target under tight time pressure (instead of 4) | 12 |
 | Goal without study activity for at least three days | 3 × inactive days, capped at 24 |
 
-Non-review topics completed within the previous two days are excluded from automatic ranking. Global recommendations exclude goals already holding an active mission and respect the five-active-mission limit. Explicit extra practice can still be requested during cooldown, without repeating a completed concrete source task. Ties are resolved by topic ID within a goal and by goal position, topic ID and goal ID across goals. Future completion records are ignored; only completed focus periods count toward weekly study days. A single history index and one-pass candidate selection eliminate repeated mission-history scans and candidate sorting during ranking.
+Non-review topics completed within the previous two days are excluded from automatic ranking. Global recommendations exclude goals already holding an active mission and respect the five-active-mission limit. Explicit extra practice can still be requested during cooldown, without repeating a completed concrete source task. Ties are resolved by topic ID within a goal and by goal position, topic ID and goal ID across goals. Future completion records are ignored; only completed focus periods count toward weekly study days. A single history index, document-local assessment index and one-pass candidate selection eliminate repeated history scans and candidate sorting during ranking. Assessment proximity is evaluated only within the same source document. Unattempted broad subject placeholders do not displace specific source-linked topics.
 
 For example, an unseen topic with a related confirmed exam in two days scores **120 + (150 − 7 × 2) = 256** before other bonuses, outranking a review due today (220) when all other factors are equal.
 
@@ -152,7 +152,9 @@ flowchart LR
 - Course details must be confirmed by the learner before being used as course-specific facts.
 - Source excerpts remain internal provenance; raw uploaded files are not retained by the local persistence layer.
 - Unusable extraction or insufficient context is surfaced instead of inventing course-specific assignments.
-- Reviewed material cannot silently substitute an unrelated source assignment when a specific source-linked topic has no matching candidate.
+- Reviewed goals use all confirmed structured facts, including short topic names such as BFS, without a global top-12 truncation. A specific source-linked topic cannot silently substitute an unrelated assignment.
+- Document refresh preserves confirmation only for identical source excerpts; changed content requires new confirmation. Invalid calendar dates are rejected before assessment scoring.
+- Legacy goals without reviewed course context retain their existing raw-source path for backward compatibility.
 
 Implementation: [reference-files.ts](src/lib/reference-files.ts), [course-context.ts](src/lib/course-context.ts) and [mission-generator.ts](src/lib/mission-generator.ts).
 

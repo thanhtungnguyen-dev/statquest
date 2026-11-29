@@ -1,5 +1,6 @@
 import { getLocalDateKey } from "./mission-generator.ts";
 import { localCompletionDate } from "./progress.ts";
+import { hasCompletedFocus, isCalendarDate } from "./study-records.ts";
 import type { StatQuestState } from "./types.ts";
 
 export type WeeklyStudyAnalytics = {
@@ -25,14 +26,14 @@ export function weeklyStudyAnalytics(
 ): WeeklyStudyAnalytics {
   const { weekStart, weekEnd } = currentWeekBounds(date);
   const inCurrentWeek = (dateKey: string) =>
-    dateKey >= weekStart && dateKey <= weekEnd;
+    isCalendarDate(dateKey) && dateKey >= weekStart && dateKey <= weekEnd && dateKey <= getLocalDateKey(date);
   const studyDays = new Set<string>();
   let completedFocusPeriods = 0;
   let completedFocusMinutes = 0;
   let completedMissions = 0;
 
   for (const session of state.focusSessions) {
-    if (session.completedAt === null || session.status === "cancelled") continue;
+    if (session.completedAt === null || !hasCompletedFocus(session)) continue;
     const completionDate = localCompletionDate(session.completedAt);
     if (!inCurrentWeek(completionDate)) continue;
 

@@ -61,7 +61,11 @@ export function normalizeLearningTopics(
           ? raw.id
           : `learning-topic:${goalId}:legacy-${index}`,
       title,
-      status: topicStatus(mastery, attemptCount),
+      // A weak outcome can override a high historical mastery. Preserve that
+      // explicit recovery state when reloading a profile.
+      status: raw.status === "weak" && attemptCount > 0
+        ? "weak"
+        : topicStatus(mastery, attemptCount),
       mastery,
       lastStudiedAt:
         typeof raw.lastStudiedAt === "string" ? raw.lastStudiedAt : null,
@@ -225,14 +229,35 @@ function masteryDelta(
   return qualityDelta + (feedback.difficulty === "too-easy" && quality !== "weak" ? 2 : 0);
 }
 
+function calendarDistance(from: string, to: string): number {
+  const ordinal = (key: string) => {
+    const [year, month, day] = key.split("-").map(Number);
+    return Date.UTC(year, month - 1, day) / 86_400_000;
+  };
+  return ordinal(to) - ordinal(from);
+}
+
 function reviewIntervalDays(
   quality: LearningOutcomeQuality,
   successCount: number,
+  topic: LearningTopic,
+  studiedDate: string,
 ): number {
   if (quality === "weak") return 1;
   if (quality === "assisted") return 2;
   if (quality === "success") return Math.min(7, 3 + successCount);
-  return Math.min(30, 7 * (2 ** Math.max(0, successCount - 1)));
+
+  // Use the previous successful interval, not lifetime success count.
+  // A lapse or assisted result resets long intervals, and practicing
+  // before a scheduled review cannot double the interval prematurely.
+  const previous = topic.lastStudiedAt && topic.nextReviewDate
+    ? calendarDistance(localDateKey(topic.lastStudiedAt), topic.nextReviewDate)
+    : 0;
+  if (!Number.isFinite(previous) || previous < 7 || topic.status === "weak") return 7;
+  if (topic.nextReviewDate && topic.nextReviewDate > studiedDate) {
+    return Math.max(1, Math.min(30, calendarDistance(studiedDate, topic.nextReviewDate)));
+  }
+  return Math.min(30, previous * 2);
 }
 
 export function applyFeedbackToGoal(
@@ -244,13 +269,18 @@ export function applyFeedbackToGoal(
   const target = goal.learningTopics.find((topic) => topic.id === mission.topicId);
   if (!target) return goal;
 
+  const studiedAt = mission.completedAt ?? feedback.submittedAt;
+  const studiedTime = Date.parse(studiedAt);
+  if (!Number.isFinite(studiedTime)) return goal;
+  // Delayed feedback on older work must not overwrite a newer review schedule.
+  if (target.lastStudiedAt && studiedTime < Date.parse(target.lastStudiedAt)) return goal;
+  const studiedDate = localDateKey(studiedAt);
   const quality = classifyLearningOutcome(feedback);
   const mastery = bounded(target.mastery + masteryDelta(quality, feedback));
   const successCount =
     target.successCount +
     (quality === "success" || quality === "strong-success" ? 1 : 0);
-  const interval = reviewIntervalDays(quality, successCount);
-  const studiedAt = mission.completedAt ?? feedback.submittedAt;
+  const interval = reviewIntervalDays(quality, successCount, target, studiedDate);
 
   return {
     ...goal,
@@ -264,7 +294,7 @@ export function applyFeedbackToGoal(
                 ? "weak"
                 : topicStatus(mastery, topic.attemptCount + 1),
             lastStudiedAt: studiedAt,
-            nextReviewDate: addLocalDays(localDateKey(studiedAt), interval),
+            nextReviewDate: addLocalDays(studiedDate, interval),
             attemptCount: topic.attemptCount + 1,
             successCount,
           }

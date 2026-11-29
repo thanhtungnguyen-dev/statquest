@@ -20,6 +20,7 @@ import {
   applyFeedbackToGoal,
   classifyLearningOutcome,
   missionKindForTopic,
+  normalizeLearningTopics,
 } from "../src/lib/learning-map.ts";
 import {
   generateDailyMission,
@@ -796,4 +797,176 @@ test("Need another focus block starts a linked session without completing the st
   assert.equal(active?.stepId, step.id);
   assert.equal(continued.missions[0].steps[0].completed, false);
   assert.equal(continued.totalXp, 5);
+});
+
+
+test("mastered topics no longer crowd out unseen work when no review is due", () => {
+  const learningGoal = goal({ learningTopics: [topic("mastered", "mastered"), topic("logic", "unseen")] });
+  const state = { ...EMPTY_STATE, goals: [learningGoal] };
+  assert.equal(recommendNextTarget(state, "2026-08-24")?.topicId, "logic");
+});
+
+test("global recommendations exclude goals with active missions and respect the profile cap", () => {
+  const first = goal({ id: "first", position: 0 });
+  const second = goal({ id: "second", position: 1 });
+  const active = generatedMission(first);
+  const state = { ...EMPTY_STATE, goals: [first, second], missions: [active] };
+  assert.equal(recommendNextTarget(state, "2026-08-24")?.goalId, second.id);
+  assert.equal(recommendNextTarget({ ...state, missions: Array.from({ length: 5 }, (_, i) => ({ ...active, id: String(i) })) }, "2026-08-24"), null);
+});
+
+test("bounded inactivity breaks otherwise equal priorities in favor of neglected goals", () => {
+  const first = goal({ id: "first", position: 0, createdAt: "2026-08-24T12:00:00.000Z" });
+  const second = goal({ id: "second", position: 1, createdAt: "2026-08-01T12:00:00.000Z" });
+  assert.equal(recommendNextTarget({ ...EMPTY_STATE, goals: [first, second] }, "2026-08-24")?.goalId, second.id);
+});
+
+test("future completion records do not suppress today's recommendation", () => {
+  const learningGoal = goal({ learningTopics: [topic("logic", "unseen")] });
+  const mission = { ...generatedMission(learningGoal), status: "completed" as const, completedAt: "2026-08-28T12:00:00.000Z" };
+  const state = { ...EMPTY_STATE, goals: [learningGoal], missions: [mission] };
+  assert.equal(selectNextTargetForGoal(state, learningGoal.id, "2026-08-24")?.topicId, "logic");
+});
+
+test("weak feedback remains weak after normalization even with high mastery", () => {
+  const learningGoal = goal({ learningTopics: [topic("logic", "mastered", { mastery: 95 })] });
+  const mission = { ...generatedMission(learningGoal), status: "completed" as const, completedAt: "2026-08-24T12:00:00.000Z" };
+  const updated = applyFeedbackToGoal(learningGoal, mission, {
+    difficulty: "difficult", confidence: 2, reasons: ["forgot-concepts"], submittedAt: "2026-08-24T12:05:00.000Z",
+  });
+  const normalized = normalizeLearningTopics(updated.id, updated.subject, updated.learningTopics);
+  assert.equal(normalized[0].status, "weak");
+  assert.equal(normalized[0].mastery, 89);
+});
+
+test("a lapse resets the strong review interval without erasing lifetime successes", () => {
+  const learningGoal = goal({ learningTopics: [topic("logic", "weak", {
+    mastery: 78, successCount: 12, attemptCount: 15,
+    lastStudiedAt: "2026-08-23T12:00:00.000Z", nextReviewDate: "2026-08-24",
+  })] });
+  const mission = { ...generatedMission(learningGoal), status: "completed" as const, completedAt: "2026-08-24T12:00:00.000Z" };
+  const updated = applyFeedbackToGoal(learningGoal, mission, {
+    difficulty: "about-right", confidence: 5, reasons: ["independent"], submittedAt: "2026-08-24T12:05:00.000Z",
+  });
+  assert.equal(updated.learningTopics[0].nextReviewDate, "2026-08-31");
+  assert.equal(updated.learningTopics[0].successCount, 13);
+});
+
+test("early strong practice cannot prematurely extend an existing review date", () => {
+  const learningGoal = goal({ learningTopics: [topic("logic", "comfortable", {
+    lastStudiedAt: "2026-08-20T12:00:00.000Z", nextReviewDate: "2026-09-03", successCount: 2,
+  })] });
+  const mission = { ...generatedMission(learningGoal), status: "completed" as const, completedAt: "2026-08-24T12:00:00.000Z" };
+  const updated = applyFeedbackToGoal(learningGoal, mission, {
+    difficulty: "about-right", confidence: 5, reasons: ["independent"], submittedAt: "2026-08-24T12:05:00.000Z",
+  });
+  assert.equal(updated.learningTopics[0].nextReviewDate, "2026-09-03");
+});
+
+test("older delayed feedback does not rewind newer topic state", () => {
+  const learningGoal = goal({ learningTopics: [topic("logic", "comfortable", {
+    lastStudiedAt: "2026-08-25T12:00:00.000Z", nextReviewDate: "2026-09-01",
+  })] });
+  const mission = { ...generatedMission(learningGoal), status: "completed" as const, completedAt: "2026-08-24T12:00:00.000Z" };
+  assert.equal(applyFeedbackToGoal(learningGoal, mission, {
+    difficulty: "difficult", confidence: 1, reasons: ["forgot-concepts"], submittedAt: "2026-08-26T12:05:00.000Z",
+  }), learningGoal);
+});
+
+test("explicit extra work during cooldown becomes deliberate practice with feedback-specific guidance", () => {
+  const learningGoal = goal({ learningTopics: [topic("logic", "learning")] });
+  const prior = {
+    ...generatedMission(learningGoal), status: "completed" as const,
+    completedAt: "2026-08-24T12:00:00.000Z",
+    feedback: { difficulty: "difficult" as const, confidence: 2 as const, reasons: ["ran-out-of-time" as const], submittedAt: "2026-08-24T12:05:00.000Z" },
+  };
+  const state = { ...EMPTY_STATE, goals: [learningGoal], missions: [prior] };
+  assert.equal(recommendNextTarget(state, "2026-08-24"), null);
+  const next = generateMissionForGoal(state, learningGoal.id, "2026-08-24").missions[0];
+  assert.equal(next.kind, "practice");
+  assert.equal(next.topicId, "logic");
+  assert.match(next.steps[0].instruction, /minimum useful deliverable/i);
+});
+
+test("time allocation preserves every step and the exact budget across all mission kinds", () => {
+  for (const minutes of [15, 16, 25, 30, 31, 45, 59, 60, 90, 125, 240]) {
+    const learningGoal = goal({ minutesPerDay: minutes });
+    for (const kind of ["learn", "practice", "review", "apply"] as const) {
+      const mission = generateDailyMission(learningGoal, "standard", "2026-08-24", undefined, true,
+        { target: targetFor(learningGoal, learningGoal.learningTopics[0], kind) });
+      assert.equal(mission.steps.reduce((sum, step) => sum + step.minutes, 0), minutes);
+      assert.ok(mission.steps.every((step) => step.minutes > 0));
+    }
+  }
+});
+
+
+test("confirmed source candidates beyond the old global limit remain available", () => {
+  const file: GoalReferenceFile = {
+    id: "many-topics", name: "topics.txt", kind: "text", mimeType: "text/plain",
+    size: 1000, status: "ready", progress: 100, extractionError: null,
+    addedAt: "2026-08-24T12:00:00.000Z",
+    extractedText: Array.from({ length: 16 }, (_, i) => "Topic: Mathematical topic number " + i).concat("Topic: BFS").join("\n"),
+  };
+  const details = extractCourseDetails([file]).map((detail) => ({ ...detail, confirmed: true }));
+  const detail = details.find((candidate) => candidate.title === "BFS")!;
+  assert.ok(detail);
+  const selected = topic("bfs", "unseen", { title: "BFS", sourceReferences: [detail.sourceReference] });
+  const learningGoal = goal({ referenceFiles: [file], courseDetails: details, courseContextReviewed: true, learningTopics: [selected] });
+  const mission = generateMissionForGoal({ ...EMPTY_STATE, goals: [learningGoal] }, learningGoal.id, "2026-08-24").missions[0];
+  assert.equal(mission.topicId, "bfs");
+  assert.ok(mission.sourceReferences.some((source) => source.excerpt === detail.sourceReference.excerpt));
+});
+
+test("changed document content cannot inherit confirmation from a reused line index", () => {
+  const file: GoalReferenceFile = {
+    id: "refresh", name: "refresh.txt", kind: "text", mimeType: "text/plain",
+    size: 100, status: "ready", progress: 100, extractionError: null,
+    addedAt: "2026-08-24T12:00:00.000Z", extractedText: "Topic: Discrete probability",
+  };
+  const approved = extractCourseDetails([file]).map((detail) => ({ ...detail, confirmed: true }));
+  const changed = mergeExtractedCourseDetails(approved, [{ ...file, extractedText: "Topic: Graph connectivity" }]);
+  assert.equal(changed[0].title, "Graph connectivity");
+  assert.equal(changed[0].confirmed, false);
+  const moved = mergeExtractedCourseDetails(approved, [{ ...file, extractedText: "Unrelated introduction line\n" + file.extractedText }]);
+  assert.equal(moved[0].confirmed, true);
+});
+
+test("assessment dates reject impossible calendar days and parse ordinal month dates", () => {
+  const file: GoalReferenceFile = {
+    id: "dates", name: "dates.txt", kind: "text", mimeType: "text/plain",
+    size: 100, status: "ready", progress: 100, extractionError: null,
+    addedAt: "2026-08-24T12:00:00.000Z",
+    extractedText: "Exam: 2026-02-30\nQuiz: August 31st, 2026\nMidterm: February 29, 2028",
+  };
+  const dates = extractCourseDetails([file]).map((detail) => detail.date);
+  assert.deepEqual(dates, ["2026-08-31", "2028-02-29"]);
+});
+
+test("unattempted broad placeholder does not displace a confirmed specific topic", () => {
+  const base = goal();
+  const detail: CourseDetail = {
+    id: "course-detail:syllabus:0:topic", kind: "topic", title: "Graph connectivity",
+    confirmed: true, date: null,
+    sourceReference: { fileId: "syllabus", fileName: "syllabus.txt", excerpt: "Topic: Graph connectivity" },
+  };
+  const learningGoal = goal({ courseDetails: [detail], learningTopics: [
+    topic("learning-topic:" + base.id + ":subject", "unseen"),
+    topic("specific", "unseen", { title: detail.title, sourceReferences: [detail.sourceReference] }),
+  ] });
+  assert.equal(recommendNextTarget({ ...EMPTY_STATE, goals: [learningGoal] }, "2026-08-24")?.topicId, "specific");
+});
+
+test("assessment proximity is evaluated in the document containing each confirmed topic reference", () => {
+  const first = { fileId: "a", fileName: "a.txt", excerpt: "Topic: Predicates and quantifiers" };
+  const second = { fileId: "b", fileName: "b.txt", excerpt: "Topic: Predicates and quantifiers" };
+  const details: CourseDetail[] = [
+    { id: "course-detail:a:1:topic", kind: "topic", title: "Predicates and quantifiers", date: null, confirmed: true, sourceReference: first },
+    { id: "course-detail:b:20:topic", kind: "topic", title: "Predicates and quantifiers", date: null, confirmed: true, sourceReference: second },
+    { id: "course-detail:b:2:assessment", kind: "assessment", title: "Quiz: August 25, 2026", date: "2026-08-25", confirmed: true, sourceReference: { ...second, excerpt: "Quiz: August 25, 2026" } },
+  ];
+  const learningGoal = goal({ courseDetails: details, learningTopics: [topic("logic", "unseen", { sourceReferences: [first, second] })] });
+  const recommendation = recommendNextTarget({ ...EMPTY_STATE, goals: [learningGoal] }, "2026-08-24");
+  assert.ok(recommendation);
+  assert.ok(!recommendation.reasons.some((reason) => /quiz/i.test(reason)));
 });

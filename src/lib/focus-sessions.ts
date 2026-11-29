@@ -1,5 +1,6 @@
 import { getLocalDateKey } from "./mission-generator.ts";
 import { localCompletionDate, updateStreak } from "./progress.ts";
+import { hasCompletedFocus, isCalendarDate } from "./study-records.ts";
 import type {
   FocusPreset,
   FocusSession,
@@ -92,6 +93,7 @@ export function startFocusSessionInState(
   }
 
   const selected = FOCUS_PRESETS[preset];
+  if (!selected || state.focusSessions.some((session) => session.id === id)) return state;
   const started = new Date(startedAt).getTime();
   if (!Number.isFinite(started)) return state;
   const session: FocusSession = {
@@ -235,6 +237,9 @@ export function completeFocusSessionInState(
     return state;
   }
 
+  const completedTime = Date.parse(completedAt);
+  const endTime = Date.parse(target.endsAt);
+  if (!Number.isFinite(completedTime) || !Number.isFinite(endTime) || completedTime < endTime) return state;
   const completionDate = localCompletionDate(completedAt);
   const rewardedOnDate = state.focusSessions.filter(
     (session) =>
@@ -328,7 +333,7 @@ export function weeklyStudyDates(
   const bounds = weekBounds(date);
   const dates = new Set<string>();
   const inWeek = (dateKey: string) =>
-    dateKey >= bounds.start && dateKey <= bounds.end;
+    isCalendarDate(dateKey) && dateKey >= bounds.start && dateKey <= bounds.end && dateKey <= getLocalDateKey(date);
 
   for (const mission of state.missions) {
     if (mission.goalId !== goalId || mission.status !== "completed") continue;
@@ -338,7 +343,7 @@ export function weeklyStudyDates(
     if (inWeek(completionDate)) dates.add(completionDate);
   }
   for (const session of state.focusSessions) {
-    if (session.goalId !== goalId || session.completedAt === null) continue;
+    if (session.goalId !== goalId || session.completedAt === null || !hasCompletedFocus(session)) continue;
     const completionDate = localCompletionDate(session.completedAt);
     if (inWeek(completionDate)) dates.add(completionDate);
   }

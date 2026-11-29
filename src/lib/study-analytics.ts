@@ -26,7 +26,7 @@ export function weeklyStudyAnalytics(
 ): WeeklyStudyAnalytics {
   const { weekStart, weekEnd } = currentWeekBounds(date);
   const inCurrentWeek = (dateKey: string) =>
-    isCalendarDate(dateKey) && dateKey >= weekStart && dateKey <= weekEnd && dateKey <= getLocalDateKey(date);
+    isCalendarDate(dateKey) && dateKey >= weekStart && dateKey <= weekEnd;
   const studyDays = new Set<string>();
   let completedFocusPeriods = 0;
   let completedFocusMinutes = 0;

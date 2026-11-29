@@ -6,6 +6,7 @@ import {
 } from "../src/lib/mission-generator.ts";
 import {
   abandonMissionInState,
+  applyMissionFeedbackInState,
   completeMission,
   completeMissionInState,
   expireStreak,
@@ -341,4 +342,51 @@ test("eligible mission XP accumulates without an aggregate daily XP cap", () => 
   assert.equal(state.totalXp, 150);
   assert.equal(state.streak.current, 1);
   assert.equal(state.streak.lastCompletionDate, "2026-08-24");
+});
+
+
+test("invalid or out-of-order completion dates cannot regress a streak", () => {
+  const streak: StreakState = { current: 4, longest: 8, lastCompletionDate: "2026-08-24" };
+  for (const date of ["2026-08-23", "2026-02-30", "bad-date"]) {
+    assert.equal(updateStreak(streak, date), streak);
+  }
+});
+
+test("empty missions and invalid evidence timestamps cannot complete", () => {
+  const mission = generateDailyMission(GOAL, "standard", "2026-08-24");
+  const evidence = {
+    reflection: "I worked through the selected course concept, showed each proof condition, corrected two reasoning gaps, and checked the final result independently.",
+    evidenceUrl: "", submittedAt: "invalid",
+  };
+  assert.throws(() => completeMission({ ...mission, steps: [] }, evidence), /Complete every mission step/);
+  const checked = { ...mission, steps: mission.steps.map((step) => ({ ...step, completed: true })) };
+  assert.throws(() => completeMission(checked, evidence), /valid completion timestamp/);
+});
+
+test("a reward opportunity cannot award XP twice across replacement records", () => {
+  const first = generateDailyMission(GOAL, "standard", "2026-08-24");
+  const evidence = {
+    reflection: "I worked through the selected course concept, showed each proof condition, corrected two reasoning gaps, and checked the final result independently.",
+    evidenceUrl: "", submittedAt: localNoonIso(2026, 8, 24),
+  };
+  const checked = { ...first, steps: first.steps.map((step) => ({ ...step, completed: true })) };
+  const original = completeMission(checked, evidence).mission;
+  const duplicate = { ...checked, id: first.id + "-replacement", rewardOpportunityId: first.rewardOpportunityId };
+  const state = { ...EMPTY_STATE, missions: [original, duplicate], totalXp: first.xp };
+  const after = completeMissionInState(state, duplicate.id, evidence);
+  assert.equal(after.totalXp, first.xp);
+  assert.equal(after.missions[1].status, "completed");
+  assert.equal(after.missions[1].xpAwarded, false);
+  assert.equal(completeMissionInState(after, duplicate.id, evidence), after);
+});
+
+test("invalid and premature feedback cannot consume a mission feedback opportunity", () => {
+  const mission = generateDailyMission(GOAL, "standard", "2026-08-24");
+  const completed = { ...mission, status: "completed" as const, completedAt: localNoonIso(2026, 8, 24) };
+  const state = { ...EMPTY_STATE, missions: [completed] };
+  for (const submittedAt of ["invalid", localNoonIso(2026, 8, 23)]) {
+    assert.equal(applyMissionFeedbackInState(state, completed.id, {
+      difficulty: "about-right", confidence: 4, reasons: ["independent"], submittedAt,
+    }), state);
+  }
 });

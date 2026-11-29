@@ -910,10 +910,15 @@ function strategyForMission(
   pace: MissionPace,
   review: WeeklyReview | null | undefined,
   mood: LearnerMood,
+  topic?: LearningTopic,
 ): string {
   const strategies: string[] = [];
   if (review?.nextFocus.trim()) {
-    strategies.push(
+    // A weekly preference may guide a general mission but cannot replace
+    // the explicit topic already selected by the ranking engine.
+    const focusWords = new Set(meaningfulSourceWords(review.nextFocus));
+    const overlaps = topic && meaningfulSourceWords(topic.title).some((word) => focusWords.has(word));
+    if (!topic || overlaps) strategies.push(
       `Focus this session on ${review.nextFocus.trim()} within ${goal.subject}.`,
     );
   }
@@ -1285,8 +1290,11 @@ export function generateDailyMission(
     pace,
     buildContext.review,
     buildContext.mood ?? "moderate",
+    topic,
   );
-  const scaffolding = levelGuidance(goal, domain);
+  const scaffolding = kind === "review"
+    ? "Record the closed-book attempt first; consult worked examples only during correction."
+    : levelGuidance(goal, domain);
   const learnerGuidance = learnerContextGuidance(
     goal,
     domain,
@@ -1300,6 +1308,9 @@ export function generateDailyMission(
   };
   const minutes = allocateMinutes(goal.minutesPerDay, content.steps.length, kind);
   const recovery = feedbackStrategy(buildContext.recentFeedback);
+  const checkpoints = goal.minutesPerDay >= 90
+    ? "Split long execution into manageable focus blocks; finish each with a tangible intermediate result and a quick check."
+    : "";
   const missionId = buildContext.id ?? `${goal.id}:${dateKey}:1`;
 
   return {
@@ -1321,7 +1332,7 @@ export function generateDailyMission(
       ...step,
       instruction:
         index === 0
-          ? [step.instruction, scaffolding, learnerGuidance, strategy, recovery]
+          ? [step.instruction, scaffolding, learnerGuidance, strategy, recovery, checkpoints]
               .filter(Boolean)
               .join(" ")
           : step.instruction,
@@ -1413,7 +1424,8 @@ function recentTopicFeedback(
     if (mission.goalId !== goalId || mission.status !== "completed" || !mission.feedback ||
         (topicId !== undefined && mission.topicId !== topicId)) continue;
     const date = mission.completedAt ? getLocalDateKey(new Date(mission.completedAt)) : mission.date;
-    if (date > dateKey) continue;
+    if (date > dateKey || (mission.feedback.submittedAt &&
+        getLocalDateKey(new Date(mission.feedback.submittedAt)) > dateKey)) continue;
     const time = mission.completedAt ?? mission.feedback.submittedAt;
     const previousTime = latest?.completedAt ?? latest?.feedback?.submittedAt ?? "";
     if (!latest || time > previousTime || (time === previousTime && mission.id < latest.id)) latest = mission;

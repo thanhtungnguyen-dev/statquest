@@ -333,7 +333,7 @@ export function weeklyStudyDates(
   const bounds = weekBounds(date);
   const dates = new Set<string>();
   const inWeek = (dateKey: string) =>
-    isCalendarDate(dateKey) && dateKey >= bounds.start && dateKey <= bounds.end && dateKey <= getLocalDateKey(date);
+    isCalendarDate(dateKey) && dateKey >= bounds.start && dateKey <= bounds.end;
 
   for (const mission of state.missions) {
     if (mission.goalId !== goalId || mission.status !== "completed") continue;

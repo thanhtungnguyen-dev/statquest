@@ -2,24 +2,23 @@
 
 [![CI](https://github.com/thanhtungnguyen-dev/statquest/actions/workflows/ci.yml/badge.svg)](https://github.com/thanhtungnguyen-dev/statquest/actions/workflows/ci.yml)
 
-**StatQuest helps learners turn broad goals into concrete study missions.** Choose what to work on next, complete a focused session, and review your progress.
+**A local-first adaptive learning workspace powered by a deterministic, rule-based recommendation engine.**
 
-**[Open StatQuest](https://statquest-azure.vercel.app/)** · [Learning workspace](https://statquest-azure.vercel.app/app)
+StatQuest turns learning goals, course materials, study history and learner feedback into actionable daily missions. Instead of leaving students to decide what to study next, it ranks learning targets, generates structured tasks, validates completion evidence and adapts subsequent recommendations.
 
-## What it does
+**[Live demo](https://statquest-azure.vercel.app/)** · **[Learning workspace](https://statquest-azure.vercel.app/app)** · [System architecture](#system-architecture) · [Rule-based engine](#adaptive-rule-based-engine)
 
-- **Goal planning:** Keep multiple learning goals active and organize what matters next.
-- **Daily missions:** Generate actionable study steps based on goals, progress, and learner-confirmed course context.
-- **Focus sessions:** Work with a timer, record completed work, and return to unfinished tasks.
-- **Progress and review:** Track completed missions, XP, learning history, and scheduled review.
-- **Two views, one state:** Focus is a productivity workspace; Adventure presents the same learning data with optional RPG elements.
-- **Learning materials:** Use supported PDF, DOCX, TXT, PNG, or JPG content to inform missions after reviewing extracted details.
+## What the product does
 
-Recommendations currently use a **deterministic, rule-based learning engine**. StatQuest does not currently offer a generative-AI tutor.
+- **Goal management:** Organize multiple learning goals, deadlines and weekly study targets.
+- **Adaptive planning:** Prioritize topics by mastery, review dates, assessment urgency and recent study activity.
+- **Grounded mission generation:** Convert learner-confirmed course details into objectives, timed steps, deliverables and completion criteria.
+- **Focus sessions:** Track study periods, breaks and mission-linked work.
+- **Feedback loop:** Update topic mastery and schedule spaced review based on structured learner feedback.
+- **Progress tracking:** Maintain learning history, XP, streaks and weekly study analytics.
+- **Two interfaces, one state:** Focus is the default productivity workspace; Adventure is an optional RPG-inspired presentation of the same progress.
 
 ## Product tour
-
-The homepage introduces the product. Select **Start your quest** to open the learning workspace at `/app`. New users can create a browser-local learner profile. Returning users can resume their saved work in the same browser.
 
 | Dashboard | Mission planning |
 | --- | --- |
@@ -31,51 +30,221 @@ The homepage introduces the product. Select **Start your quest** to open the lea
 
 Screenshots illustrate the application and may show an earlier interface.
 
+## System architecture
+
+StatQuest separates presentation, learning decisions, document processing, state transitions and persistence. The current MVP executes the learning logic in the browser, without a dedicated backend or an LLM inference service.
+
+~~~mermaid
+flowchart TD
+    User[Goals and learner preferences] --> UI[Next.js / React workspace]
+    Files[PDF / DOCX / TXT / images] --> Extract[Browser-side text extraction]
+    Extract --> Context[Structured course details]
+    Context --> Confirm[Learner confirmation]
+    Confirm --> Map[Learning topics and mastery]
+    UI --> Rank[Adaptive ranking engine]
+    Map --> Rank
+    State[(Browser-local learning state)] --> Rank
+    Rank --> Mission[Rule-based mission generator]
+    Confirm --> Mission
+    Mission --> Work[Mission steps and Focus sessions]
+    Work --> Evidence[Evidence validation]
+    Evidence --> Progress[Completion and XP / streak updates]
+    Progress --> Feedback[Structured learner feedback]
+    Feedback --> Mastery[Mastery and spaced review]
+    Mastery --> State
+    Progress --> State
+    Map --> State
+    UI --> State
+    State --> Views[Focus / Adventure / Analytics]
+~~~
+
+| Layer | Implementation | Responsibility |
+| --- | --- | --- |
+| Presentation | Next.js 16, React 19, TypeScript, CSS Modules | Landing page, goal planning, Focus and Adventure |
+| Domain logic | TypeScript modules | Ranking, mission generation, goal lifecycle and learning feedback |
+| Document processing | PDF.js, Mammoth, Tesseract.js | Text extraction and OCR in the browser |
+| State transitions | Typed domain functions | Evidence validation, mission completion, XP and session lifecycle |
+| Persistence | Browser localStorage | Per-profile state, history, versioned migration |
+| Quality and deployment | Node.js test runner, ESLint, TypeScript, GitHub Actions, Vercel | Automated checks and web delivery |
+
+The central workspace is implemented in `src/app/page.tsx` and exposed at `/app`. The welcome page is served through `src/proxy.ts` and `src/app/welcome/`.
+
+## Adaptive rule-based engine
+
+The engine uses explicit scoring rules rather than learned model weights. Its recommendations are explainable, reproducible for the same ranking inputs and easy to adjust independently of the UI.
+
+### 1. Select the next learning target
+
+[adaptive-learning.ts](src/lib/adaptive-learning.ts) ranks candidate topics across active goals. It chooses a mission type from the topic's learning state, combines base priority with contextual bonuses, and returns the highest-ranked candidate with up to three learner-facing reasons.
+
+| Topic condition | Mission kind | Base priority |
+| --- | --- | ---: |
+| Review due or overdue | Review | 220 + overdue days |
+| Weak topic | Practice | 160 |
+| Unseen topic | Learn | 120 |
+| Topic in progress | Practice | 100 |
+| Other studied topic | Apply | 60 + mastery |
+
+Contextual adjustments are additive:
+
+| Signal | Additional score |
+| --- | ---: |
+| Related confirmed assessment within 14 days | 150 − 7 × days remaining |
+| Goal deadline within 14 days, when no matching assessment applies | 90 − 4 × days remaining |
+| Topic matches the latest weekly review's next focus | 35 |
+| Weekly study target still outstanding | 4 |
+| Weekly study target under tight time pressure (instead of 4) | 12 |
+
+Non-review topics completed within the previous two days are excluded from ranking. Ties are resolved by topic ID within a goal and by goal position, then topic ID, across goals. These rules make the recommendation predictable without random selection.
+
+For example, an unseen topic with a related confirmed exam in two days scores **120 + (150 − 7 × 2) = 256** before other bonuses, outranking a review due today (220) when all other factors are equal.
+
+### 2. Generate a mission
+
+[mission-generator.ts](src/lib/mission-generator.ts) combines the selected target with available study time, learner level, current mood, pace, recent weekly review and confirmed course context.
+
+~~~mermaid
+flowchart TD
+    A[Active goal] --> B{Mission already active or limit reached?}
+    B -->|Yes| Stop[Reuse existing mission or reject request]
+    B -->|No| C[Rank eligible topics]
+    C --> D{Usable course context?}
+    D -->|Yes| E[Build source-grounded mission]
+    D -->|No usable source| F[Use subject template when appropriate or request better context]
+    E --> G[Adjust difficulty and workload]
+    F --> G
+    G --> H[Allocate study minutes and define evidence]
+    H --> I[Create mission and persist state]
+~~~
+
+The generator distinguishes **cognitive difficulty** from **workload**. Difficulty depends on learning level, topic status, mood and mission type; workload and XP are derived from the study-time plan. Generated missions include objectives, timed steps, evidence requirements, completion criteria, recommendation reasons and reward eligibility.
+
+### 3. Adapt through feedback and spaced review
+
+[learning-map.ts](src/lib/learning-map.ts) translates confidence, perceived difficulty and feedback reasons into a learning outcome. Mastery is bounded between 0 and 100; the review interval is recalculated after feedback.
+
+| Learning outcome | Base mastery change | Next review |
+| --- | ---: | --- |
+| Weak | −6 | 1 day |
+| Assisted | +3 | 2 days |
+| Success | +9 | 3 + success count, capped at 7 days |
+| Strong success | +14 | 7 × 2^(success count − 1), capped at 30 days |
+
+Non-weak outcomes receive an additional 2 mastery points when the mission was rated too easy. Weak results can mark a topic as weak regardless of its previous mastery. The updated topic state feeds the next ranking cycle.
+
+This is a heuristic learning model, not a statistically calibrated estimate of actual academic ability.
+
+## Course-material processing
+
+~~~mermaid
+flowchart LR
+    Input[Reference file] --> Validate[Type and size checks]
+    Validate --> Parse[PDF / DOCX / TXT / OCR]
+    Parse --> Details[Extract topics / outcomes / tasks / assessments]
+    Details --> Confirm[User review and confirmation]
+    Confirm --> Ground[Ground mission in confirmed context]
+    Parse -->|Insufficient text| Error[Actionable extraction error]
+~~~
+
+- Supported inputs: PDF, DOCX, TXT, PNG and JPG.
+- Reference limits: five files per goal, 10 MiB per file and a 50,000-character extracted-text limit.
+- Course details must be confirmed by the learner before being used as course-specific facts.
+- Source excerpts remain internal provenance; raw uploaded files are not retained by the local persistence layer.
+- Unusable extraction or insufficient context is surfaced instead of inventing course-specific assignments.
+
+Implementation: [reference-files.ts](src/lib/reference-files.ts), [course-context.ts](src/lib/course-context.ts) and [mission-generator.ts](src/lib/mission-generator.ts).
+
+## Domain model and state management
+
+~~~mermaid
+erDiagram
+    LEARNER_PROFILE ||--o{ LEARNING_GOAL : owns
+    LEARNING_GOAL ||--o{ LEARNING_TOPIC : tracks
+    LEARNING_GOAL ||--o{ REFERENCE_FILE : includes
+    LEARNING_GOAL ||--o{ COURSE_DETAIL : confirms
+    LEARNING_GOAL ||--o{ DAILY_MISSION : generates
+    DAILY_MISSION ||--o{ MISSION_STEP : contains
+    DAILY_MISSION ||--o| EVIDENCE : submits
+    DAILY_MISSION ||--o| FEEDBACK : receives
+    LEARNING_GOAL ||--o{ WEEKLY_REVIEW : records
+    LEARNER_PROFILE ||--o{ FOCUS_SESSION : records
+~~~
+
+This diagram describes logical TypeScript entities, not a deployed relational database. The canonical types are in [types.ts](src/lib/types.ts); [storage.ts](src/lib/storage.ts) handles profile-specific snapshots, normalization and migration from older formats.
+
+### Business rules and reliability
+
+| Invariant | Enforcement |
+| --- | --- |
+| At most one active mission per goal and five per profile | Mission generation guards |
+| At most five reward-eligible mission opportunities per local date | Reward opportunity tracking |
+| Mission steps must be complete before submission | Completion validation |
+| Evidence must be sufficiently specific and mission-relevant | Length, lexical diversity, relevance and concrete-content checks |
+| Optional evidence URLs must use HTTP or HTTPS | URL validation |
+| Repeated completion must not award mission XP again | Status and reward guards |
+| Feedback can only update a completed mission once | Feedback state validation |
+| Focus and Adventure share the same progress | Common domain state and persistence |
+| Existing learning history survives supported schema upgrades | Versioned normalization and migration |
+
+Evidence checks are deterministic heuristics, not proof that a learner completed the claimed work. Local state and XP are client-controlled; these guards are not a server-side security boundary.
+
+## Source map
+
+| Module | Responsibility |
+| --- | --- |
+| [adaptive-learning.ts](src/lib/adaptive-learning.ts) | Candidate scoring, scheduling pressure, next-target selection |
+| [mission-generator.ts](src/lib/mission-generator.ts) | Templates, source grounding, pacing, workload and reward constraints |
+| [learning-map.ts](src/lib/learning-map.ts) | Topic state, mastery, outcome classification and review intervals |
+| [goals.ts](src/lib/goals.ts) | Goal lifecycle and completion |
+| [progress.ts](src/lib/progress.ts) | Evidence, completion, feedback, XP and streak transitions |
+| [focus-sessions.ts](src/lib/focus-sessions.ts) | Timestamp-derived focus timers, breaks and session rewards |
+| [study-analytics.ts](src/lib/study-analytics.ts) | Weekly learning analytics |
+| [storage.ts](src/lib/storage.ts) | Local profile isolation, persistence and migration |
+| [types.ts](src/lib/types.ts) | Shared domain contracts |
+
+## Engineering decisions and trade-offs
+
+| Decision | Why | Trade-off |
+| --- | --- | --- |
+| Deterministic rules over model inference | Predictability, explainability, low runtime overhead and regression testing | Requires manually designed rules and calibration |
+| Browser-local persistence | No account setup or dedicated database for the MVP | No cross-device synchronization or trusted server state |
+| Learner-confirmed document context | Reduces unsupported course-specific recommendations | Adds a manual confirmation step |
+| Shared domain state across both interfaces | Avoids duplicate learning logic and divergent progress | Requires consistent state contracts across UI modes |
+| Domain modules separate from UI | Easier to test, maintain and evolve learning policies | Some orchestration remains in the client workspace |
+
+Further context: [Architecture overview](docs/architecture/overview.md), [Architecture decisions](docs/architecture/decisions.md), [Product specification](PRODUCT.md) and [Release notes](docs/OPTIMIZED_RELEASE.md).
+
 ## Run locally
 
-**Requirements:** Node.js 22+ and npm.
+Requirements: Node.js 22+ and npm.
 
-```bash
+~~~bash
 git clone https://github.com/thanhtungnguyen-dev/statquest.git
 cd statquest
 npm ci
 npm run dev
-```
+~~~
 
-Open [http://localhost:3000](http://localhost:3000) for the landing page or [http://localhost:3000/app](http://localhost:3000/app) for the app.
+Open [http://localhost:3000](http://localhost:3000) or the workspace at [http://localhost:3000/app](http://localhost:3000/app). No database credentials or LLM API key are required for the local learning workflow.
 
-```bash
+## Testing and continuous integration
+
+~~~bash
 npm run typecheck
 npm run lint
 npm test
 npm run build
-```
+~~~
 
-These are also the checks run in [GitHub Actions](https://github.com/thanhtungnguyen-dev/statquest/actions). Passing CI validates automated checks, not every possible browser or usability issue.
+The [GitHub Actions workflow](.github/workflows/ci.yml) installs dependencies and runs these checks for pushes and pull requests targeting main. The repository includes automated coverage for mission generation, progression, reference processing, storage migration and UI behavior. Passing CI does not establish complete browser compatibility, usability or production security.
 
-## Engineering notes
+## Current scope and future architecture
 
-| Area | Implementation |
-| --- | --- |
-| UI | Next.js 16, React 19, TypeScript, CSS and CSS Modules |
-| Learning logic | Rule-based mission generation, progress, review, focus sessions |
-| Persistence | Browser `localStorage` and browser-local profiles |
-| Reference processing | PDF.js, Mammoth and Tesseract.js |
-| Quality | ESLint, TypeScript, Node.js test runner, GitHub Actions |
-| Deployment | Vercel |
+StatQuest is a single-device, local-first MVP. It does not currently provide generative-AI tutoring, secure account authentication, cloud synchronization or trusted server-side reward verification. Clearing browser storage may erase progress. Document extraction can be incomplete and recommendations require learner judgment.
 
-The homepage is rendered from `src/app/welcome/` using `src/proxy.ts`; the learning workspace is available at `/app`. The original app implementation remains in `src/app/page.tsx` and shares local state between Focus and Adventure.
+A future production architecture could introduce authenticated API services, PostgreSQL persistence, user-scoped access controls, transactional progress updates and asynchronous document processing. These are proposed extensions, not deployed capabilities.
 
-Design and implementation context: [PRODUCT.md](PRODUCT.md), [Architecture overview](docs/architecture/overview.md), and [Architecture decisions](docs/architecture/decisions.md).
-
-## Important limitations
-
-- **Local-first MVP:** Profiles are stored in the browser, not backed by secure authentication.
-- **No cloud sync:** Data does not automatically follow you to another device, browser, or browser profile. Clearing site data may erase local progress.
-- **Uploaded course context:** Extraction may be incomplete. Learners should check and confirm recognized details before relying on a generated mission.
-- **Not a verified tutoring service:** Mission guidance supports planning and practice; it is not a guarantee of learning outcomes.
-
-Future work may include account authentication, synchronization, a trusted backend, and additional learning analytics. These are **not current features**.
+The existing separation between UI, domain rules and persistence provides a foundation for that evolution without requiring a different learning model.
 
 ## Author
 

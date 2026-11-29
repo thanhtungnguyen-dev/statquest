@@ -1,5 +1,5 @@
 import { classifyLearningOutcome, missionKindForTopic } from "./learning-map.ts";
-import { hasCompletedFocus, isCalendarDate } from "./study-records.ts";
+import { hasCompletedFocus, isCalendarDate, referencePlanningIssue } from "./study-records.ts";
 import type {
   CourseDetail,
   DailyMission,
@@ -486,6 +486,7 @@ function bestForGoal(
   history: GoalHistory | undefined,
   excludeTopicId?: string,
 ): RankedTarget | null {
+  if (!isCalendarDate(today) || referencePlanningIssue(goal)) return null;
   let best: RankedTarget | null = null;
   const assessments = indexAssessments(goal, today);
   const orderFor = (topic: LearningTopic) => {
@@ -547,4 +548,21 @@ export function recommendNextTarget(
     }
   }
   return best ? learnerFacingTarget(best) : null;
+}
+
+/** Count actionable due reviews using the same candidate eligibility as ranking. */
+export function countDueReviewTargets(state: StatQuestState, today: string): number {
+  if (!isCalendarDate(today)) return 0;
+  const history = indexHistory(state, today);
+  let count = 0;
+  for (const goal of state.goals) {
+    if (goal.status !== "active" || referencePlanningIssue(goal)) continue;
+    const assessments = indexAssessments(goal, today);
+    for (const topic of planningTopics(goal)) {
+      if (missionKindForTopic(topic, today) !== "review") continue;
+      const candidate = rankTopic(state, goal, topic, today, history.get(goal.id), assessments);
+      if (candidate?.kind === "review") count += 1;
+    }
+  }
+  return count;
 }

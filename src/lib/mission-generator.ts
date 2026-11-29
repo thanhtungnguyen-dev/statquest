@@ -18,6 +18,7 @@ import type {
 import { effectiveMood } from "./progress.ts";
 import {
   cognitiveDifficultyForTarget,
+  planningTopics,
   selectNextTargetForGoal,
   type AdaptiveTarget,
 } from "./adaptive-learning.ts";
@@ -1377,7 +1378,7 @@ function deliberatePracticeTarget(
   // Automatic recommendations respect the cooldown. A learner explicitly
   // requesting extra work can still practice a fresh example, not repeat a
   // completed concrete assignment or silently restart a beginner mission.
-  const candidates = [...(goal.learningTopics ?? [])].sort((a, b) =>
+  const candidates = [...planningTopics(goal)].sort((a, b) =>
     a.mastery - b.mastery || a.attemptCount - b.attemptCount || a.id.localeCompare(b.id));
   const topic = candidates[0];
   if (!topic) return null;

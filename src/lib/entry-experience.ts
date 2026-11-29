@@ -1,8 +1,10 @@
 import {
+  countDueReviewTargets,
   recommendNextTarget,
   weeklySchedulePressure,
   type AdaptiveTarget,
 } from "./adaptive-learning.ts";
+import { isCalendarDate } from "./study-records.ts";
 import type {
   DailyMission,
   FocusSession,
@@ -148,20 +150,6 @@ function mostRecentResumeMission(state: StatQuestState): DailyMission | null {
   )[0];
 }
 
-function reviewsDue(goals: LearningGoal[], today: string): number {
-  return goals.reduce(
-    (count, goal) =>
-      count +
-      goal.learningTopics.filter(
-        (topic) =>
-          topic.attemptCount > 0 &&
-          topic.nextReviewDate !== null &&
-          topic.nextReviewDate <= today,
-      ).length,
-    0,
-  );
-}
-
 function closestAssessment(
   goals: LearningGoal[],
   today: string,
@@ -174,7 +162,7 @@ function closestAssessment(
             (detail) =>
               detail.confirmed &&
               detail.kind === "assessment" &&
-              detail.date !== null &&
+              isCalendarDate(detail.date) &&
               detail.date >= today,
           )
           .map((detail) => ({
@@ -216,7 +204,7 @@ export function deriveEntryExperience(
   const activeMission = mostRecentResumeMission(state);
   const resume = activeMission ? resumeDetails(activeMission) : null;
   const recommendation = resume ? null : recommendNextTarget(state, today);
-  const dueCount = reviewsDue(goals, today);
+  const dueCount = countDueReviewTargets(state, today);
   const assessment = closestAssessment(goals, today);
   const planGoalId = resume?.goalId ?? recommendation?.goalId ?? goals[0]?.id;
   const planGoal = goals.find((goal) => goal.id === planGoalId);

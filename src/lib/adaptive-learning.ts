@@ -39,9 +39,69 @@ function dateFromKey(dateKey: string): Date {
 }
 
 function daysFrom(today: string, target: string): number {
-  return Math.round(
-    (dateFromKey(target).getTime() - dateFromKey(today).getTime()) / 86_400_000,
-  );
+  // Calendar days, independent of daylight-saving changes.
+  const ordinal = (key: string) => {
+    const [year, month, day] = key.split("-").map(Number);
+    return Date.UTC(year, month - 1, day) / 86_400_000;
+  };
+  return ordinal(target) - ordinal(today);
+}
+
+const POLICY = {
+  cooldownDays: 2,
+  overdueCap: 45,
+  inactivityCap: 24,
+  weak: 160,
+  unseen: 120,
+  learning: 100,
+  review: 220,
+} as const;
+
+type GoalHistory = {
+  lastCompletion: Map<string, string>;
+  latestActivity: string | null;
+  studyDays: Set<string>;
+  latestReview: StatQuestState["weeklyReviews"][number] | null;
+};
+
+function indexHistory(state: StatQuestState, today: string): Map<string, GoalHistory> {
+  const index = new Map<string, GoalHistory>();
+  const bounds = weekBounds(today);
+  const get = (id: string): GoalHistory => {
+    let entry = index.get(id);
+    if (!entry) {
+      entry = { lastCompletion: new Map(), latestActivity: null, studyDays: new Set(), latestReview: null };
+      index.set(id, entry);
+    }
+    return entry;
+  };
+  const record = (id: string, date: string, topicId?: string | null) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today) return;
+    const entry = get(id);
+    if (!entry.latestActivity || date > entry.latestActivity) entry.latestActivity = date;
+    if (date >= bounds.start && date <= bounds.end) entry.studyDays.add(date);
+    if (topicId && date > (entry.lastCompletion.get(topicId) ?? "")) entry.lastCompletion.set(topicId, date);
+  };
+  for (const mission of state.missions) {
+    if (mission.status !== "completed") continue;
+    record(mission.goalId, mission.completedAt ? localCompletionKey(mission.completedAt) : mission.date, mission.topicId);
+  }
+  for (const session of state.focusSessions) {
+    if (session.goalId && session.completedAt && session.phase === "focus" && session.status === "completed") {
+      record(session.goalId, localCompletionKey(session.completedAt));
+    }
+  }
+  for (const review of state.weeklyReviews) {
+    if (!review.goalId || localCompletionKey(review.createdAt) > today) continue;
+    const entry = get(review.goalId);
+    const previous = entry.latestReview;
+    if (!previous || review.createdAt > previous.createdAt ||
+        (review.createdAt === previous.createdAt && (review.weekStart > previous.weekStart ||
+          (review.weekStart === previous.weekStart && review.id < previous.id)))) {
+      entry.latestReview = review;
+    }
+  }
+  return index;
 }
 
 function weekBounds(today: string): { start: string; end: string } {
@@ -64,21 +124,7 @@ export function weeklyStudyDayCount(
   goalId: string,
   today: string,
 ): number {
-  const bounds = weekBounds(today);
-  const dates = new Set<string>();
-  for (const mission of state.missions) {
-    if (mission.goalId !== goalId || mission.status !== "completed") continue;
-    const date = mission.completedAt
-      ? localCompletionKey(mission.completedAt)
-      : mission.date;
-    if (date >= bounds.start && date <= bounds.end) dates.add(date);
-  }
-  for (const session of state.focusSessions) {
-    if (session.goalId !== goalId || !session.completedAt) continue;
-    const date = localCompletionKey(session.completedAt);
-    if (date >= bounds.start && date <= bounds.end) dates.add(date);
-  }
-  return dates.size;
+  return indexHistory(state, today).get(goalId)?.studyDays.size ?? 0;
 }
 
 export type WeeklySchedulePressure = {
@@ -95,7 +141,14 @@ export function weeklySchedulePressure(
   goal: LearningGoal,
   today: string,
 ): WeeklySchedulePressure {
-  const completedDays = weeklyStudyDayCount(state, goal.id, today);
+  return schedulePressure(goal, today, weeklyStudyDayCount(state, goal.id, today));
+}
+
+function schedulePressure(
+  goal: LearningGoal,
+  today: string,
+  completedDays: number,
+): WeeklySchedulePressure {
   const remainingTargetDays = Math.max(0, goal.daysPerWeek - completedDays);
   const remainingCalendarDays = 7 - ((dateFromKey(today).getDay() + 6) % 7);
   if (remainingTargetDays === 0) {
@@ -172,10 +225,14 @@ function assessmentForTopic(
   );
 }
 
+function normalizedWords(value: string): string[] {
+  return value.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
 function reviewMatchesTopic(reviewText: string, topic: LearningTopic): boolean {
   const words = topic.title.toLocaleLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [];
-  const normalizedReview = reviewText.toLocaleLowerCase();
-  return words.some((word) => normalizedReview.includes(word));
+  const reviewWords = new Set(normalizedWords(reviewText));
+  return words.some((word) => reviewWords.has(word));
 }
 
 function shiftDifficulty(
@@ -208,39 +265,19 @@ export function cognitiveDifficultyForTarget(
   return difficulty;
 }
 
-function recentCompletionDate(
-  state: StatQuestState,
-  goalId: string,
-  topicId: string,
-): string | null {
-  return (
-    state.missions
-      .filter(
-        (mission) =>
-          mission.goalId === goalId &&
-          mission.topicId === topicId &&
-          mission.status === "completed",
-      )
-      .map((mission) =>
-        mission.completedAt ? localCompletionKey(mission.completedAt) : mission.date,
-      )
-      .sort()
-      .at(-1) ?? null
-  );
-}
-
 function rankTopic(
   state: StatQuestState,
   goal: LearningGoal,
   topic: LearningTopic,
   today: string,
+  history: GoalHistory | undefined,
 ): RankedTarget | null {
   const kind = missionKindForTopic(topic, today);
-  const recentDate = recentCompletionDate(state, goal.id, topic.id);
+  const recentDate = history?.lastCompletion.get(topic.id) ?? null;
   if (
     kind !== "review" &&
     recentDate !== null &&
-    daysFrom(recentDate, today) <= 2
+    daysFrom(recentDate, today) <= POLICY.cooldownDays
   ) {
     return null;
   }
@@ -249,19 +286,20 @@ function rankTopic(
   const reasons: string[] = [];
   if (kind === "review" && topic.nextReviewDate) {
     const overdue = Math.max(0, -daysFrom(today, topic.nextReviewDate));
-    score += 220 + overdue;
+    score += POLICY.review + Math.min(POLICY.overdueCap, overdue);
     reasons.push(overdue > 0 ? `Review overdue by ${overdue} days` : "Review due today");
   } else if (topic.status === "weak") {
-    score += 160;
+    score += POLICY.weak;
     reasons.push("You found this difficult last time");
   } else if (topic.status === "unseen") {
-    score += 120;
+    score += POLICY.unseen;
     reasons.push("This topic has not been studied yet");
   } else if (topic.status === "learning") {
-    score += 100;
+    score += POLICY.learning + Math.round((100 - topic.mastery) / 5);
     reasons.push("More practice will strengthen this topic");
   } else {
-    score += 60 + topic.mastery;
+    // Mastered topics should not crowd out weak or unseen material.
+    score += 60 + Math.round((100 - topic.mastery) / 2);
     reasons.push("Apply what you already know");
   }
 
@@ -280,18 +318,23 @@ function rankTopic(
     }
   }
 
-  const latestReview = state.weeklyReviews
-    .filter((review) => review.goalId === goal.id)
-    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0];
+  const latestReview = history?.latestReview;
   if (latestReview && reviewMatchesTopic(latestReview.nextFocus, topic)) {
     score += 35;
     reasons.push("Your weekly review points here");
   }
 
-  const schedule = weeklySchedulePressure(state, goal, today);
+  const schedule = schedulePressure(goal, today, history?.studyDays.size ?? 0);
   if (schedule.reason) {
     score += schedule.score;
     reasons.push(schedule.reason);
+  }
+
+  const lastActivity = history?.latestActivity ?? (goal.createdAt ? localCompletionKey(goal.createdAt) : today);
+  const inactivity = Math.max(0, daysFrom(lastActivity, today));
+  if (Number.isFinite(inactivity) && inactivity >= 3) {
+    score += Math.min(POLICY.inactivityCap, inactivity * 3);
+    reasons.push("This goal has not had recent study time");
   }
 
   const mood = state.moodDate === today ? state.mood : "moderate";
@@ -307,52 +350,58 @@ function rankTopic(
   };
 }
 
+function bestForGoal(
+  state: StatQuestState,
+  goal: LearningGoal,
+  today: string,
+  history: GoalHistory | undefined,
+  excludeTopicId?: string,
+): RankedTarget | null {
+  let best: RankedTarget | null = null;
+  for (const topic of goal.learningTopics ?? []) {
+    if (topic.id === excludeTopicId) continue;
+    const candidate = rankTopic(state, goal, topic, today, history);
+    if (candidate && (!best || candidate.score > best.score ||
+      (candidate.score === best.score && candidate.topicId.localeCompare(best.topicId) < 0))) {
+      best = candidate;
+    }
+  }
+  return best;
+}
+
 export function selectNextTargetForGoal(
   state: StatQuestState,
   goalId: string,
   today: string,
   excludeTopicId?: string,
 ): AdaptiveTarget | null {
-  const goal = state.goals.find(
-    (candidate) => candidate.id === goalId && candidate.status === "active",
-  );
+  const goal = state.goals.find((candidate) => candidate.id === goalId && candidate.status === "active");
   if (!goal) return null;
-  const ranked = (goal.learningTopics ?? [])
-    .filter((topic) => topic.id !== excludeTopicId)
-    .map((topic) => rankTopic(state, goal, topic, today))
-    .filter((target): target is RankedTarget => target !== null)
-    .sort(
-      (left, right) =>
-        right.score - left.score || left.topicId.localeCompare(right.topicId),
-    )[0];
-  if (!ranked) return null;
-  return learnerFacingTarget(ranked);
+  const ranked = bestForGoal(state, goal, today, indexHistory(state, today).get(goal.id), excludeTopicId);
+  return ranked ? learnerFacingTarget(ranked) : null;
 }
 
 export function recommendNextTarget(
   state: StatQuestState,
   today: string,
 ): AdaptiveTarget | null {
-  const ranked = state.goals
-    .filter((goal) => goal.status === "active")
-    .flatMap((goal) => {
-      const target = selectNextTargetForGoal(state, goal.id, today);
-      if (!target) return [];
-      const reranked = rankTopic(
-        state,
-        goal,
-        (goal.learningTopics ?? []).find((topic) => topic.id === target.topicId)!,
-        today,
-      );
-      return reranked ? [reranked] : [];
-    })
-    .sort((left, right) => {
-      const score = right.score - left.score;
-      if (score) return score;
-      const leftGoal = state.goals.find((goal) => goal.id === left.goalId)!;
-      const rightGoal = state.goals.find((goal) => goal.id === right.goalId)!;
-      return leftGoal.position - rightGoal.position || left.topicId.localeCompare(right.topicId);
-    })[0];
-  if (!ranked) return null;
-  return learnerFacingTarget(ranked);
+  const activeMissions = state.missions.filter((mission) => mission.status === "active");
+  if (activeMissions.length >= 5) return null;
+  const busyGoals = new Set(activeMissions.map((mission) => mission.goalId));
+  const history = indexHistory(state, today);
+  let best: RankedTarget | null = null;
+  let bestPosition = Infinity;
+  for (const goal of state.goals) {
+    if (goal.status !== "active" || busyGoals.has(goal.id)) continue;
+    const target = bestForGoal(state, goal, today, history.get(goal.id));
+    if (!target) continue;
+    if (!best || target.score > best.score ||
+      (target.score === best.score && (goal.position < bestPosition ||
+        (goal.position === bestPosition && (target.topicId.localeCompare(best.topicId) < 0 ||
+          (target.topicId === best.topicId && target.goalId.localeCompare(best.goalId) < 0)))))) {
+      best = target;
+      bestPosition = goal.position;
+    }
+  }
+  return best ? learnerFacingTarget(best) : null;
 }

@@ -313,7 +313,7 @@ test("recently completed topics are skipped unless review is deliberately due", 
   const recent = {
     ...generatedMission(learningGoal, learningGoal.learningTopics[0], "2026-08-23"),
     status: "completed" as const,
-    completedAt: "2026-08-23T18:00:00.000Z",
+    completedAt: new Date("2026-08-23T18:00:00").toISOString(),
   };
   const state = { ...EMPTY_STATE, goals: [learningGoal], missions: [recent] };
   assert.equal(selectNextTargetForGoal(state, learningGoal.id, "2026-08-24")?.topicId, "proofs");
@@ -510,7 +510,7 @@ test("mission feedback updates mastery and review timing without awarding XP", (
   const mission = {
     ...generatedMission(learningGoal),
     status: "completed" as const,
-    completedAt: "2026-08-24T18:00:00.000Z",
+    completedAt: new Date("2026-08-24T18:00:00").toISOString(),
   };
   const state: StatQuestState = {
     ...EMPTY_STATE,
@@ -522,7 +522,7 @@ test("mission feedback updates mastery and review timing without awarding XP", (
     difficulty: "difficult",
     confidence: 2,
     reasons: ["forgot-concepts"],
-    submittedAt: "2026-08-24T18:05:00.000Z",
+    submittedAt: new Date("2026-08-24T18:05:00").toISOString(),
   };
   const once = applyMissionFeedbackInState(state, mission.id, feedback);
   const twice = applyMissionFeedbackInState(once, mission.id, feedback);
@@ -543,41 +543,41 @@ test("confident repeated success expands the deterministic review interval", () 
     difficulty: "about-right",
     confidence: 5,
     reasons: ["independent"],
-    submittedAt: "2026-08-24T18:05:00.000Z",
+    submittedAt: new Date("2026-08-24T18:05:00").toISOString(),
   };
   const firstMission = {
     ...generatedMission(learningGoal),
     status: "completed" as const,
-    completedAt: "2026-08-24T18:00:00.000Z",
+    completedAt: new Date("2026-08-24T18:00:00").toISOString(),
   };
   const first = applyFeedbackToGoal(learningGoal, firstMission, feedback);
   assert.equal(first.learningTopics[0].nextReviewDate, "2026-08-31");
   const secondMission = {
     ...generatedMission(first),
     status: "completed" as const,
-    completedAt: "2026-08-31T18:00:00.000Z",
+    completedAt: new Date("2026-08-31T18:00:00").toISOString(),
   };
   const second = applyFeedbackToGoal(first, secondMission, {
     ...feedback,
-    submittedAt: "2026-08-31T18:05:00.000Z",
+    submittedAt: new Date("2026-08-31T18:05:00").toISOString(),
   });
   assert.equal(second.learningTopics[0].nextReviewDate, "2026-09-14");
   const third = applyFeedbackToGoal(second, {
     ...generatedMission(second, second.learningTopics[0], "2026-09-14"),
     status: "completed" as const,
-    completedAt: "2026-09-14T18:00:00.000Z",
+    completedAt: new Date("2026-09-14T18:00:00").toISOString(),
   }, {
     ...feedback,
-    submittedAt: "2026-09-14T18:05:00.000Z",
+    submittedAt: new Date("2026-09-14T18:05:00").toISOString(),
   });
   assert.equal(third.learningTopics[0].nextReviewDate, "2026-10-12");
   const fourth = applyFeedbackToGoal(third, {
     ...generatedMission(third, third.learningTopics[0], "2026-10-12"),
     status: "completed" as const,
-    completedAt: "2026-10-12T18:00:00.000Z",
+    completedAt: new Date("2026-10-12T18:00:00").toISOString(),
   }, {
     ...feedback,
-    submittedAt: "2026-10-12T18:05:00.000Z",
+    submittedAt: new Date("2026-10-12T18:05:00").toISOString(),
   });
   assert.equal(fourth.learningTopics[0].nextReviewDate, "2026-11-11");
 });
@@ -589,19 +589,19 @@ test("assisted outcomes return sooner than independent success", () => {
   const mission = {
     ...generatedMission(learningGoal),
     status: "completed" as const,
-    completedAt: "2026-08-24T18:00:00.000Z",
+    completedAt: new Date("2026-08-24T18:00:00").toISOString(),
   };
   const assisted = applyFeedbackToGoal(learningGoal, mission, {
     difficulty: "about-right",
     confidence: 5,
     reasons: ["needed-hints"],
-    submittedAt: "2026-08-24T18:05:00.000Z",
+    submittedAt: new Date("2026-08-24T18:05:00").toISOString(),
   });
   const independent = applyFeedbackToGoal(learningGoal, mission, {
     difficulty: "about-right",
     confidence: 5,
     reasons: ["independent"],
-    submittedAt: "2026-08-24T18:05:00.000Z",
+    submittedAt: new Date("2026-08-24T18:05:00").toISOString(),
   });
   assert.equal(assisted.learningTopics[0].nextReviewDate, "2026-08-26");
   assert.equal(independent.learningTopics[0].nextReviewDate, "2026-08-31");

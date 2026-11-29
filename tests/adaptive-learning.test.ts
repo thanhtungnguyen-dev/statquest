@@ -21,6 +21,7 @@ import {
   classifyLearningOutcome,
   missionKindForTopic,
   normalizeLearningTopics,
+  syncLearningTopics,
 } from "../src/lib/learning-map.ts";
 import {
   generateDailyMission,
@@ -969,4 +970,116 @@ test("assessment proximity is evaluated in the document containing each confirme
   const recommendation = recommendNextTarget({ ...EMPTY_STATE, goals: [learningGoal] }, "2026-08-24");
   assert.ok(recommendation);
   assert.ok(!recommendation.reasons.some((reason) => /quiz/i.test(reason)));
+});
+
+
+test("a due review completed today is not recommended again while feedback is pending", () => {
+  const learningGoal = goal({ learningTopics: [topic("logic", "comfortable", { nextReviewDate: "2026-08-24" })] });
+  const completed = { ...generatedMission(learningGoal), status: "completed" as const, completedAt: "2026-08-24T12:00:00.000Z" };
+  assert.equal(recommendNextTarget({ ...EMPTY_STATE, goals: [learningGoal], missions: [completed] }, "2026-08-24"), null);
+});
+
+test("comfortable material waits for spaced review unless a deadline is imminent", () => {
+  const selected = topic("logic", "comfortable", { nextReviewDate: "2026-08-31" });
+  const learningGoal = goal({ learningTopics: [selected] });
+  assert.equal(recommendNextTarget({ ...EMPTY_STATE, goals: [learningGoal] }, "2026-08-24"), null);
+  const urgent = { ...learningGoal, deadline: "2026-08-25" };
+  const target = recommendNextTarget({ ...EMPTY_STATE, goals: [urgent] }, "2026-08-24");
+  assert.equal(target?.kind, "review");
+  assert.ok(target?.reasons.some((reason) => /early retrieval/i.test(reason)));
+});
+
+test("an imminent deadline allows next-day recovery practice, not same-day repetition", () => {
+  const learningGoal = goal({ deadline: "2026-08-25", learningTopics: [topic("logic", "weak")] });
+  const prior = { ...generatedMission(learningGoal), status: "completed" as const, completedAt: "2026-08-23T12:00:00.000Z" };
+  const state = { ...EMPTY_STATE, goals: [learningGoal], missions: [prior] };
+  assert.equal(recommendNextTarget(state, "2026-08-24")?.kind, "practice");
+  const today = { ...prior, completedAt: "2026-08-24T12:00:00.000Z" };
+  assert.equal(recommendNextTarget({ ...state, missions: [today] }, "2026-08-24"), null);
+});
+
+test("the remaining focus budget is reflected in both recommendation and generated mission", () => {
+  const learningGoal = goal({ minutesPerDay: 60 });
+  const focus = {
+    id: "focus-today", goalId: learningGoal.id, missionId: null, stepId: null,
+    focusMinutes: 25, breakMinutes: 5, phase: "focus" as const, status: "completed" as const,
+    startedAt: "2026-08-24T12:00:00.000Z", endsAt: "2026-08-24T12:25:00.000Z",
+    completedAt: "2026-08-24T12:25:00.000Z", rewardEligible: false, xpAwarded: false,
+  };
+  const state = { ...EMPTY_STATE, goals: [learningGoal], focusSessions: [focus] };
+  const recommended = recommendNextTarget(state, "2026-08-24");
+  assert.equal(recommended?.estimatedMinutes, 35);
+  const generated = generateMissionForGoal(state, learningGoal.id, "2026-08-24").missions[0];
+  assert.equal(generated.steps.reduce((sum, step) => sum + step.minutes, 0), 35);
+  assert.equal(state.goals[0].minutesPerDay, 60);
+});
+
+test("confirmed standalone requirements become one-off mission candidates", () => {
+  const file: GoalReferenceFile = {
+    id: "assignment", name: "assignment.txt", kind: "text", mimeType: "text/plain",
+    size: 150, status: "ready", progress: 100, extractionError: null,
+    addedAt: "2026-08-24T12:00:00.000Z",
+    extractedText: "Assignment: Implement graph traversal and test edge cases.",
+  };
+  const details = extractCourseDetails([file]).map((detail) => ({ ...detail, confirmed: true }));
+  const learningGoal = goal({
+    referenceFiles: [file], courseDetails: details, courseContextReviewed: true,
+    learningTopics: syncLearningTopics("goal-adaptive", "Discrete Mathematics", [], details),
+  });
+  const state = { ...EMPTY_STATE, goals: [learningGoal] };
+  const recommendation = recommendNextTarget(state, "2026-08-24");
+  assert.equal(recommendation?.kind, "practice");
+  assert.match(recommendation?.topicTitle ?? "", /Implement graph traversal/i);
+  const mission = generateMissionForGoal(state, learningGoal.id, "2026-08-24").missions[0];
+  assert.ok(mission.learningTargetKey?.startsWith("source:"));
+  assert.match(mission.objective, /Implement graph traversal/i);
+  const completed = { ...mission, status: "completed" as const, completedAt: "2026-08-24T12:00:00.000Z" };
+  assert.equal(recommendNextTarget({ ...state, missions: [completed] }, "2026-08-30"), null);
+});
+
+test("unconfirmed historical source topics are not recommended", () => {
+  const reference = { fileId: "syllabus", fileName: "syllabus.txt", excerpt: "Topic: Predicates and quantifiers" };
+  const learningGoal = goal({
+    courseContextReviewed: true,
+    courseDetails: [{ id: "detail:1:topic", title: "Predicates and quantifiers", kind: "topic", date: null, confirmed: false, sourceReference: reference }],
+    learningTopics: [topic("logic", "weak", { sourceReferences: [reference] })],
+  });
+  assert.equal(recommendNextTarget({ ...EMPTY_STATE, goals: [learningGoal] }, "2026-08-24"), null);
+});
+
+test("source replacement cannot give a new topic the historical topic identifier", () => {
+  const reference = { fileId: "syllabus", fileName: "syllabus.txt", excerpt: "Topic: Graph connectivity" };
+  const detail: CourseDetail = { id: "course-detail:syllabus:1:topic", title: "Graph connectivity", kind: "topic", confirmed: true, date: null, sourceReference: reference };
+  const existing = syncLearningTopics("goal-adaptive", "Math", [], [detail]);
+  const replacement = { ...detail, title: "Linear algebra", sourceReference: { ...reference, excerpt: "Topic: Linear algebra" } };
+  const next = syncLearningTopics("goal-adaptive", "Math", existing, [replacement]);
+  assert.equal(new Set(next.map((candidate) => candidate.id)).size, next.length);
+  assert.notEqual(next.find((candidate) => candidate.title === replacement.title)?.id, existing.find((candidate) => candidate.title === detail.title)?.id);
+});
+
+test("short learning and review missions retain execution and final retrieval phases", () => {
+  const learningGoal = goal({ minutesPerDay: 20 });
+  const selected = learningGoal.learningTopics[0];
+  const learn = generateDailyMission(learningGoal, "standard", "2026-08-24", undefined, true, { target: targetFor(learningGoal, selected, "learn") });
+  assert.match(learn.steps[0].instruction, /guided|solution method|reasoning step/i);
+  assert.match(learn.steps[1].instruction, /without notes/i);
+  const review = generateDailyMission(learningGoal, "standard", "2026-08-24", undefined, true, { target: targetFor(learningGoal, selected, "review") });
+  assert.match(review.steps[0].instruction, /without notes|closed/i);
+  assert.match(review.steps[1].instruction, /once more without help/i);
+  assert.match(review.evidenceRequirements.join(" "), /closed-book first attempt/i);
+});
+
+test("a flexible mission stays on its selected topic rather than asking the learner to choose again", () => {
+  const learningGoal = goal({ minutesPerDay: 45 });
+  const selected = learningGoal.learningTopics[0];
+  const mission = generateDailyMission(learningGoal, "standard", "2026-08-24", undefined, true, { target: targetFor(learningGoal, selected, "practice") });
+  assert.match(mission.objective, /Predicates and quantifiers/i);
+  assert.match(mission.steps[0].instruction, /Stay on Predicates and quantifiers/i);
+  assert.match(mission.evidenceRequirements.join(" "), /independent attempt/i);
+});
+
+test("requesting a different topic with no valid alternative preserves the existing mission", () => {
+  const learningGoal = goal({ learningTopics: [topic("logic", "unseen")] });
+  const state = generateMissionForGoal({ ...EMPTY_STATE, goals: [learningGoal] }, learningGoal.id, "2026-08-24");
+  assert.equal(replaceActiveMissionInState(state, state.missions[0].id, "2026-08-24", "different-topic"), state);
 });

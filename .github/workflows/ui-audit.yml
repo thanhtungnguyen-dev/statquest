@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   browser-audit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright 1.56.1 supports Ubuntu 24.04; ubuntu-latest may advance
     timeout-minutes: 25
     steps:
       - name: Checkout

@@ -183,6 +183,8 @@ export interface DailyMission {
   xp: number;
   rewardEligible: boolean;
   steps: MissionStep[];
+  /** New flexible missions permit checklist-only completion; legacy records remain strict. */
+  evidencePolicy?: "required" | "optional";
   evidenceRequirements: string[];
   completionCriteria: string[];
   sourceReferences: MissionSourceReference[];

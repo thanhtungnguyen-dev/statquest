@@ -3002,7 +3002,7 @@ export default function Home() {
 
                 <div className="mission-support-grid">
                   <div className="evidence-box">
-                    <h4>Evidence required</h4>
+                    <h4>{selectedMission.evidencePolicy === "optional" ? "Optional study notes" : "Evidence required"}</h4>
                     <ul>
                       {selectedMission.evidenceRequirements.map((requirement) => (
                         <li key={requirement}>{requirement}</li>
@@ -3021,17 +3021,18 @@ export default function Home() {
 
                 <form className="evidence-form compact-evidence-form" onSubmit={submitEvidence}>
                   <label>
-                    What did you do and verify?
+                    {selectedMission.evidencePolicy === "optional" ? "Notes (optional)" : "What did you do and verify?"}
                      <textarea
                        rows={3}
                        value={selectedEvidenceDraft.reflection}
                        onChange={(event) =>
                          updateEvidenceDraft(selectedMission.id, "reflection", event.target.value)
                        }
-                       placeholder="In a few sentences, name the topic, work completed, corrections, and checked result."
+                       placeholder={selectedMission.evidencePolicy === "optional" ? "Anything worth remembering?" : "In a few sentences, name the topic, work completed, corrections, and checked result."}
+                       maxLength={10000}
                      />
                      <span className="field-hint">
-                       Keep it concrete and relevant. {selectedEvidenceDraft.reflection.trim().length} / 80 characters minimum.
+                       {selectedMission.evidencePolicy === "optional" ? "Leave blank if you have nothing to add." : `Keep it concrete and relevant. ${selectedEvidenceDraft.reflection.trim().length} / 80 characters minimum.`}
                      </span>
                    </label>
                   <label>
@@ -3049,15 +3050,15 @@ export default function Home() {
                      <li className={selectedMission.steps.every((step) => step.completed) ? "ready" : ""}>
                        All steps complete
                      </li>
-                     <li className={selectedEvidenceDraft.reflection.trim().length >= 80 ? "ready" : ""}>
-                       80+ characters
-                     </li>
-                     <li>Concrete, relevant work and result details</li>
+                     {selectedMission.evidencePolicy !== "optional" && <>
+                       <li className={selectedEvidenceDraft.reflection.trim().length >= 80 ? "ready" : ""}>80+ characters</li>
+                       <li>Concrete, relevant work and result details</li>
+                     </>}
                    </ul>
                    {evidenceError && <p className="form-error" role="alert">{evidenceError}</p>}
                    <div className="button-row compact-actions">
                      <button className="primary-button" type="submit">
-                       {selectedMission.rewardEligible
+                       {selectedMission.evidencePolicy === "optional" ? "Complete mission" : selectedMission.rewardEligible
                          ? "Check evidence and claim XP"
                          : "Check evidence and complete practice"}
                      </button>

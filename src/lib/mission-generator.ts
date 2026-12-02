@@ -340,12 +340,12 @@ function workloadSteps(
     const verification = steps.slice(split);
     return [
       {
-        title: "Prepare and complete one focused result",
-        instruction: work.map((step) => step.instruction).join(" Then ") + " Keep the scope to one finished result.",
+        title: kind === "review" ? "Recall and practice" : "Study and practice",
+        instruction: work.map((step) => step.instruction).join(" "),
       },
       {
         title: "Quick correction and check",
-        instruction: verification.map((step) => step.instruction).join(" Then "),
+        instruction: verification.map((step) => step.instruction).join(" "),
       },
     ];
   }
@@ -355,7 +355,7 @@ function workloadSteps(
       steps[0],
       {
         title: steps[1].title,
-        instruction: `${steps[1].instruction} Then ${steps[2].instruction}`,
+        instruction: `${steps[1].instruction} ${steps[2].instruction}`,
       },
       steps[steps.length - 1],
     ];
@@ -945,12 +945,16 @@ function contentForMissionKind(
   topic: LearningTopic | undefined,
   domain: MissionDomain,
 ): GroundedMissionContent {
-  const topicTitle = topic?.title ?? "the selected topic";
+  const topicTitle = topic?.title ?? "the current subject";
   const foundation = content.explicitRequirement
-    ? content.objective
-    : (content.steps[0]?.instruction ?? content.objective);
-  const supportedWork = content.steps[1]?.instruction ?? foundation;
-  const checking = content.steps.at(-1)?.instruction ?? supportedWork;
+    ? "Read the stated requirement."
+    : topic ? `Stay on ${topicTitle}.` : "Use your current study material.";
+  const supportedWork = content.explicitRequirement
+    ? content.steps[1]?.instruction ?? content.objective
+    : "";
+  const checking = content.explicitRequirement
+    ? content.steps.at(-1)?.instruction ?? ""
+    : "";
   const language = {
     programming: {
       learnLead: `Build an accurate mental model of how ${topicTitle} behaves.`,
@@ -1102,7 +1106,7 @@ function contentForMissionKind(
       steps: [
         {
           title: "Define and retrieve the main idea",
-          instruction: `${foundation} State the main idea in your own words before checking it.`,
+          instruction: `${foundation} Read the key ideas and explain them in your own words.`,
         },
         {
           title: language.learnExampleTitle,
@@ -1190,8 +1194,8 @@ function contentForMissionKind(
     title: content.explicitRequirement || !topic
       ? content.title
       : `${kind[0].toUpperCase()}${kind.slice(1)} ${topic.title}`,
-    objective: `${approach.lead} ${content.objective}`,
-    steps: approach.steps,
+    objective: content.explicitRequirement || !topic ? content.objective : approach.lead,
+    steps: approach.steps.map((step) => ({ ...step, instruction: step.instruction.trim() })),
     // Exact assignments retain their original grading requirements.
     // Flexible missions instead ask for evidence of the selected method.
     evidenceRequirements: content.explicitRequirement || !topic ? content.evidenceRequirements : [
@@ -1201,7 +1205,6 @@ function contentForMissionKind(
         review: ["A closed-book first attempt, including uncertain points", "Corrections and a second retrieval without notes"],
         apply: ["A result in a new context with a justified method", "A meaningful boundary or failure check and explanation"],
       }[kind]),
-      "A concrete work log naming the result and how it was verified",
     ],
     completionCriteria: content.explicitRequirement || !topic ? content.completionCriteria : [
       "Complete the planned steps on the selected topic.",
@@ -1209,7 +1212,7 @@ function contentForMissionKind(
         kind === "learn" ? "Show the guided example and explain the final result independently." :
         kind === "practice" ? "Attempt independently and demonstrate the corrected retry." :
         "Justify the approach and verify a changed constraint or edge case.",
-      "Submit the checked result and identify any unresolved gap honestly.",
+      "Note any remaining gaps if useful.",
     ],
   };
 }
@@ -1269,9 +1272,8 @@ export function generateDailyMission(
     ] : template.steps,
     evidenceRequirements: template.evidenceRequirements,
     completionCriteria: [
-      "Complete every mission step within the planned session.",
-      "Submit a concrete deliverable that matches the mission objective.",
-      "Provide relevant evidence that passes the mission-specific relevance check.",
+      "Finish the planned work at your own pace.",
+      "Check your result and correct mistakes.",
     ],
     sourceReferences: [],
     explicitRequirement: false,
@@ -1300,6 +1302,7 @@ export function generateDailyMission(
   };
   const minutes = allocateMinutes(goal.minutesPerDay, content.steps.length, kind);
   const recovery = feedbackStrategy(buildContext.recentFeedback);
+  const firstGuidance = [recovery || scaffolding, learnerGuidance, strategy, checkpoints].filter(Boolean);
   const checkpoints = goal.minutesPerDay >= 90
     ? "Split long execution into manageable focus blocks; finish each with a tangible intermediate result and a quick check."
     : "";
@@ -1324,13 +1327,14 @@ export function generateDailyMission(
       ...step,
       instruction:
         index === 0
-          ? [step.instruction, scaffolding, learnerGuidance, strategy, recovery, checkpoints]
+          ? [step.instruction, ...(kind === "review" && recovery ? [scaffolding] : []), ...firstGuidance]
               .filter(Boolean)
               .join(" ")
           : step.instruction,
       minutes: minutes[index],
       completed: false,
     })),
+    evidencePolicy: content.explicitRequirement ? "required" : "optional",
     evidenceRequirements: content.evidenceRequirements,
     completionCriteria: content.completionCriteria,
     sourceReferences: content.sourceReferences,

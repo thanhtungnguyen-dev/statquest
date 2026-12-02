@@ -669,3 +669,15 @@ test("the normal learner UI does not render internal source references", () => {
   assert.doesNotMatch(pageSource, /Grounded in your files/);
   assert.doesNotMatch(pageSource, /todayMission\.sourceReferences\.map/);
 });
+
+
+test("flexible missions avoid repeating generic verification requirements inside every step", () => {
+  for (const minutesPerDay of [15, 45, 60, 120]) {
+    const mission = generateDailyMission({ ...GOAL, minutesPerDay }, "standard", "2026-08-19");
+    assert.equal(mission.evidencePolicy, "optional");
+    assert.ok(mission.steps.length >= 2 && mission.steps.length <= 4);
+    assert.equal(mission.steps.reduce((sum, step) => sum + step.minutes, 0), minutesPerDay);
+    assert.ok(mission.steps.every(step => step.instruction.trim() === step.instruction));
+    assert.doesNotMatch(mission.steps.map(step => step.instruction).join(" "), /three checks that will prove it works/i);
+  }
+});

@@ -349,6 +349,7 @@ function rankTopic(
   today: string,
   history: GoalHistory | undefined,
   assessmentIndex: AssessmentIndex,
+  automatic = false,
 ): RankedTarget | null {
   const oneOffTask = topic.sourceReferences.some((reference) =>
     assessmentIndex.taskKeys.has(sourceKey(reference.fileId, reference.excerpt)));
@@ -429,6 +430,7 @@ function rankTopic(
   }
   const minutesToday = history?.focusMinutesToday ?? 0;
   const remaining = Math.max(0, goal.minutesPerDay - minutesToday);
+  if (automatic && remaining === 0 && !urgent && !oneOffTask && kind !== "review") return null;
   if (remaining === 0 && !urgent && scheduledKind !== "review") {
     score -= POLICY.budgetPenalty;
   }
@@ -485,6 +487,7 @@ function bestForGoal(
   today: string,
   history: GoalHistory | undefined,
   excludeTopicId?: string,
+  automatic = false,
 ): RankedTarget | null {
   if (!isCalendarDate(today) || referencePlanningIssue(goal)) return null;
   let best: RankedTarget | null = null;
@@ -501,7 +504,7 @@ function bestForGoal(
   let bestOrder = Infinity;
   for (const topic of planningTopics(goal)) {
     if (topic.id === excludeTopicId) continue;
-    const candidate = rankTopic(state, goal, topic, today, history, assessments);
+    const candidate = rankTopic(state, goal, topic, today, history, assessments, automatic);
     const order = orderFor(topic);
     if (candidate && (!best || candidate.score > best.score ||
       (candidate.score === best.score && (order < bestOrder ||
@@ -537,7 +540,7 @@ export function recommendNextTarget(
   let bestPosition = Infinity;
   for (const goal of state.goals) {
     if (goal.status !== "active" || busyGoals.has(goal.id)) continue;
-    const target = bestForGoal(state, goal, today, history.get(goal.id));
+    const target = bestForGoal(state, goal, today, history.get(goal.id), undefined, true);
     if (!target) continue;
     if (!best || target.score > best.score ||
       (target.score === best.score && (goal.position < bestPosition ||

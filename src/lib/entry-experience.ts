@@ -77,7 +77,7 @@ function resumeDetails(mission: DailyMission): EntryResume {
     stepTitle:
       incompleteIndex >= 0
         ? mission.steps[incompleteIndex].title
-        : "Submit mission evidence",
+        : mission.evidencePolicy === "optional" ? "Complete mission" : "Submit mission evidence",
     remainingMinutes: mission.steps
       .filter((step) => !step.completed)
       .reduce((total, step) => total + step.minutes, 0),

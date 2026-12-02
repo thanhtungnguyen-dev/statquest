@@ -183,7 +183,11 @@ export function completeMission(
     }
   }
 
-  validateEvidenceContent(mission, evidence.reflection);
+  if (mission.evidencePolicy !== "optional") {
+    validateEvidenceContent(mission, evidence.reflection);
+  } else if (evidence.reflection.length > 10_000) {
+    throw new Error("Optional notes must be at most 10,000 characters.");
+  }
 
   return {
     mission: {

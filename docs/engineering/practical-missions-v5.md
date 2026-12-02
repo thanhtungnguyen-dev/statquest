@@ -8,3 +8,6 @@ Known limitations: context recognition uses explicit labels and does not infer r
 
 
 Checklist customization: new flexible missions can add, edit, remove and reorder unfinished steps. Completed steps, source-backed tasks, historical Focus links and active linked sessions are protected. Changes preserve mission and reward identity; estimates can change independently of the original reward. Contextual lecture/tutorial/exam routines now use matching objectives and completion criteria. Tests cover state mutation and protection rules. Full regression validation remains pending.
+
+
+Outcome-based daily stopping: routine automatic recommendations stop for a goal after one completed mission, including completion without any timer. Due reviews, urgent assessments and confirmed tasks remain eligible. Explicit extra practice stays available. Automatic recommendation and mission generation now share candidate eligibility before using manual fallbacks. This is an initial default policy, not a claim that one mission proves mastery.

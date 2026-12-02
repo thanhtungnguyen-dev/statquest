@@ -1528,7 +1528,10 @@ export function generateMissionForGoal(
     rewardedOpportunities.size < MAX_REWARDED_MISSIONS_PER_DATE;
   const latestReview = latestReviewForGoal(state.weeklyReviews, goalId);
   const pace = latestReview?.nextMissionPace ?? "standard";
-  const target = selectNextTargetForGoal(state, goalId, dateKey) ??
+  // Use the same eligibility as the automatic suggestion first, so the displayed
+  // recommendation and the generated mission cannot disagree after a daily goal is met.
+  const target = selectNextTargetForGoal(state, goalId, dateKey, undefined, true) ??
+    selectNextTargetForGoal(state, goalId, dateKey) ??
     deliberatePracticeTarget(state, goal, dateKey);
   const mission = generateDailyMission(
     target ? { ...goal, minutesPerDay: target.estimatedMinutes } : goal,

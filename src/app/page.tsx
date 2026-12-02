@@ -2178,7 +2178,7 @@ export default function Home() {
                 <>
                   <p className="eyebrow">FOCUS IS READY</p>
                   <h2>What would you like to work on next?</h2>
-                  <p>You&apos;re caught up. Choose a goal to continue.</p>
+                  <p>You&apos;re caught up with recommended work. Take a break or choose a goal for extra practice.</p>
                   <button className="primary-button entry-primary-action" type="button" onClick={() => continueLocalSession("focus")}>
                     Open Focus
                   </button>

@@ -73,6 +73,7 @@ type GoalHistory = {
   latestCompletedMission: Map<string, DailyMission>;
   skipsToday: Map<string, number>;
   focusMinutesToday: number;
+  completedMissionToday: boolean;
   completedSourceFacts: Set<string>;
 };
 
@@ -84,7 +85,7 @@ function indexHistory(state: StatQuestState, today: string): Map<string, GoalHis
     if (!entry) {
       entry = {
         lastCompletion: new Map(), latestActivity: null, studyDays: new Set(), latestReview: null,
-        latestCompletedMission: new Map(), skipsToday: new Map(), focusMinutesToday: 0, completedSourceFacts: new Set(),
+        latestCompletedMission: new Map(), skipsToday: new Map(), focusMinutesToday: 0, completedMissionToday: false, completedSourceFacts: new Set(),
       };
       index.set(id, entry);
     }
@@ -107,6 +108,7 @@ function indexHistory(state: StatQuestState, today: string): Map<string, GoalHis
     record(mission.goalId, date, mission.topicId);
     if (!isCalendarDate(date) || date > today) continue;
     const entry = get(mission.goalId);
+    if (date === today) entry.completedMissionToday = true;
     const primary = mission.sourceReferences[0];
     if (mission.learningTargetKey?.startsWith("source:") && primary) {
       entry.completedSourceFacts.add(sourceKey(primary.fileId, primary.excerpt));
@@ -430,7 +432,9 @@ function rankTopic(
   }
   const minutesToday = history?.focusMinutesToday ?? 0;
   const remaining = Math.max(0, goal.minutesPerDay - minutesToday);
-  if (automatic && remaining === 0 && !urgent && !oneOffTask && kind !== "review") return null;
+  // A finished mission is sufficient for routine daily work, even without a timer.
+  // Required coursework, due reviews and imminent assessments remain eligible.
+  if (automatic && (remaining === 0 || history?.completedMissionToday) && !urgent && !oneOffTask && kind !== "review") return null;
   if (remaining === 0 && !urgent && scheduledKind !== "review") {
     score -= POLICY.budgetPenalty;
   }
@@ -521,10 +525,11 @@ export function selectNextTargetForGoal(
   goalId: string,
   today: string,
   excludeTopicId?: string,
+  automatic = false,
 ): AdaptiveTarget | null {
   const goal = state.goals.find((candidate) => candidate.id === goalId && candidate.status === "active");
   if (!goal) return null;
-  const ranked = bestForGoal(state, goal, today, indexHistory(state, today).get(goal.id), excludeTopicId);
+  const ranked = bestForGoal(state, goal, today, indexHistory(state, today).get(goal.id), excludeTopicId, automatic);
   return ranked ? learnerFacingTarget(ranked) : null;
 }
 

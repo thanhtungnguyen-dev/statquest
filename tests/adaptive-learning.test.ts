@@ -1250,3 +1250,21 @@ test("explicit activity labels generate practical routines without invented dead
     assert.doesNotMatch(JSON.stringify(mission.steps), /tomorrow|due tomorrow|exam in [0-9]+ days/i);
   }
 });
+
+
+test("finishing routine work without a timer is enough for the daily recommendation", () => {
+  const g = goal({ learningTopics: [topic("logic", "learning"), topic("proofs", "unseen")] });
+  const mission = { ...generatedMission(g), status: "completed" as const,
+    completedAt: new Date(2026, 7, 24, 12).toISOString() };
+  const state = { ...EMPTY_STATE, goals: [g], missions: [mission] };
+  assert.equal(recommendNextTarget(state, "2026-08-24"), null);
+  assert.equal(selectNextTargetForGoal(state, g.id, "2026-08-24")?.topicId, "proofs");
+  assert.ok(recommendNextTarget(state, "2026-08-25"));
+  const due = { ...g, learningTopics: [g.learningTopics[0], topic("proofs", "comfortable", { nextReviewDate: "2026-08-24" })] };
+  const dueState = { ...state, goals: [due] };
+  const recommendation = recommendNextTarget(dueState, "2026-08-24");
+  assert.equal(recommendation?.kind, "review");
+  const generated = generateMissionForGoal(dueState, g.id, "2026-08-24").missions[0];
+  assert.equal(generated.topicId, recommendation?.topicId);
+  assert.equal(generated.kind, recommendation?.kind);
+});

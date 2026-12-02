@@ -1333,10 +1333,10 @@ export function generateDailyMission(
     (buildContext.recentFeedback.difficulty === "difficult" || buildContext.recentFeedback.confidence <= 2)
     ? "After recall, review one small worked example and retry independently."
     : feedbackStrategy(buildContext.recentFeedback);
-  const firstGuidance = [recovery || scaffolding, learnerGuidance, strategy, checkpoints].filter(Boolean);
   const checkpoints = goal.minutesPerDay >= 90
     ? "Split long execution into manageable focus blocks; finish each with a tangible intermediate result and a quick check."
     : "";
+  const firstGuidance = [recovery || scaffolding, learnerGuidance, strategy, checkpoints].filter(Boolean);
   const missionId = buildContext.id ?? `${goal.id}:${dateKey}:1`;
 
   return {

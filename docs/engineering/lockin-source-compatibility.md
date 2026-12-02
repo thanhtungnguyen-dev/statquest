@@ -25,3 +25,6 @@ Source inspected: user-supplied LockIn-source.zip, SHA-256 c399d07b7fbc7cce1c86a
 
 
 Configured calendar alignment: the adapter passes the exact Auto/fixed-offset policy into the planning engine. Portable completions and feedback persist their event day, and topic updates preserve lastStudiedDay. Existing date-only deadlines and review appointments are not shifted. Legacy timestamp-only records use the selected calendar at read time, not a reconstructed historical offset. Actual host persistence, migration and real Windows verification remain deferred.
+
+
+Daily action view: `inspectLockInStudyDay` recommends resuming an existing timer, linked Plan card, active mission or ongoing task before suggesting new work. Top ready/review tasks, topic reviews and Memory workload can remain visible after the global goal. Ordinary ready tasks are optional once the budget is met; backlog alone does not prevent rest. This is an initial ordering policy, not inferred deadlines; it never mutates host data. A host can expose all alternatives alongside the recommended action.

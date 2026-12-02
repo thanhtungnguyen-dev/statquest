@@ -6,7 +6,7 @@
 import { isCalendarDate } from "./study-records.ts";
 import { validateStudyCalendar } from "./study-calendar.ts";
 import type { CreditedStudyFocus, DailyMission } from "./types.ts";
-import type { PortableLearningState } from "./portable-learning.ts";
+import { inspectLearningPlan, type PortableLearningState } from "./portable-learning.ts";
 
 type HostPlanStatus = "backlog" | "ready" | "in_progress" | "in_review" | "done";
 type HostPriority = "top" | "high" | "low";
@@ -170,4 +170,40 @@ export function lockInPlanDraft(mission: DailyMission, today: string) {
     checklist: mission.steps.map(step => ({ id: step.id, text: step.title, done: step.completed })),
     createdAt: today,
   };
+}
+
+/**
+ * One actionable workspace recommendation. Existing work is not a new mission.
+ * This is a read-only view model; the host chooses whether to act.
+ */
+export function inspectLockInStudyDay(
+  host: LockInLearningSnapshot, learning: LockInLearningBase,
+  links: readonly LockInPlanLink[], today: string,
+) {
+  const context = readLockInLearningContext(host, learning, links, today);
+  const plan = inspectLearningPlan(context.state, today);
+  const activeIds = new Set(plan.activeMissionIds);
+  const activeSession = host.focus.sessions.find(session => session.phase === "focus" &&
+    (session.status === "active" || session.status === "paused"));
+  const linkedActive = context.openPlanItems.find(item => item.missionId !== null && activeIds.has(item.missionId));
+  const inProgress = context.openPlanItems.find(item => item.status === "in_progress");
+  const top = context.openPlanItems.find(item => item.priority === "top" &&
+    (item.status === "ready" || item.status === "in_review"));
+  const ready = context.openPlanItems.find(item => item.status === "ready" || item.status === "in_review");
+  const budget = context.state.workspaceFocusBudget;
+  const budgetMet = budget !== undefined && budget.creditedSeconds >= budget.targetSeconds;
+  const reviewCount = context.memory.reviewCardsInToday + context.memory.returnable;
+  const action =
+    activeSession ? { kind: "resume-focus" as const, sessionId: activeSession.id } :
+    linkedActive ? { kind: "resume-plan" as const, planItemId: linkedActive.id } :
+    plan.activeMissionIds.length ? { kind: "resume-mission" as const, missionId: plan.activeMissionIds[0] } :
+    inProgress ? { kind: "resume-plan" as const, planItemId: inProgress.id } :
+    top ? { kind: "open-plan" as const, planItemId: top.id } :
+    plan.recommendation?.kind === "review" ? { kind: "study" as const, target: plan.recommendation } :
+    reviewCount > 0 ? { kind: "review-memory" as const, count: reviewCount } :
+    !budgetMet && ready ? { kind: "open-plan" as const, planItemId: ready.id } :
+    plan.recommendation ? { kind: "study" as const, target: plan.recommendation } :
+    plan.nextAction === "resolve" ? { kind: "resolve" as const } :
+    { kind: "rest" as const };
+  return { ...context, plan, action };
 }

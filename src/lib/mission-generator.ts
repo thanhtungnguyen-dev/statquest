@@ -27,7 +27,7 @@ import {
 import { missionKindForTopic } from "./learning-map.ts";
 import { isCalendarDate, referencePlanningIssue } from "./study-records.ts";
 import { practicalRecovery } from "./practical-recovery.ts";
-import { identifyStudyActivity, studyActivityRoutine, type StudyActivity } from "./study-activity.ts";
+import { identifyStudyActivity, studyActivityRoutine, shortStudyActivity, type StudyActivity } from "./study-activity.ts";
 import { analyzeStudyHistory, type StudyPersonalization } from "./study-personalization.ts";
 import { studyDateKey } from "./study-calendar.ts";
 
@@ -1324,12 +1324,18 @@ export function generateDailyMission(
     : null;
   const content = {
     ...kindContent,
+    ...(!focusedRecovery && kindContent.activity && timePlan.workload !== "hard" ? {
+      objective: `Complete one manageable part of ${topic?.title ?? goal.subject} and check it.`,
+      completionCriteria: ["Finish the selected part.", "Check the result; leave remaining work for later."],
+    } : {}),
     ...(focusedRecovery ? {
       objective: `Study ${topic?.title ?? goal.subject}. ${focusedRecovery.objective}`,
       evidenceRequirements: ["Optional: note useful corrections or remaining questions."],
       completionCriteria: ["Complete the planned work.", "Check the result and identify remaining gaps."],
     } : {}),
-    steps: workloadSteps(focusedRecovery?.steps ?? kindContent.steps, timePlan.workload, kind),
+    steps: !focusedRecovery && kindContent.activity && !kindContent.explicitRequirement && timePlan.workload !== "hard"
+      ? shortStudyActivity(kindContent.activity, timePlan.workload)
+      : workloadSteps(focusedRecovery?.steps ?? kindContent.steps, timePlan.workload, kind),
   };
   const minutes = allocateMinutes(goal.minutesPerDay, content.steps.length, kind);
   const recovery = kind === "review" && recentFeedback &&

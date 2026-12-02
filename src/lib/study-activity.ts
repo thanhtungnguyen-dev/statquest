@@ -103,3 +103,41 @@ export function studyActivityRoutine(activity: StudyActivity, label: string): Ro
     ? clean : routine.prefix + " " + clean;
   return { title, objective: routine.objective, steps: routine.steps.map(item => ({ ...item })) };
 }
+
+/** Reduce actual scope rather than concatenating a full lesson into two steps. */
+export function shortStudyActivity(activity: StudyActivity, workload: "easy" | "medium"): Routine["steps"] {
+  const compact: Record<StudyActivity, Routine["steps"]> = {
+    preview: [
+      step("Preview the main ideas", "Skim a small section of the upcoming material and recall related knowledge."),
+      step("Prepare questions", "Mark one or two unclear points for class."),
+    ],
+    lecture: [
+      step("Learn one key idea", "Read a small section and work through one available example."),
+      step("Check your understanding", "Explain the idea without notes or try one short exercise."),
+    ],
+    tutorial: [
+      step("Attempt one question", "Recall the relevant method and try one available tutorial question independently."),
+      step("Check and retry", "Correct the answer and retry its difficult part."),
+    ],
+    exam: [
+      step("Practice one weak topic", "Choose an important topic and attempt a short question without notes."),
+      step("Correct and retry", "Find the cause of mistakes and retry the difficult part."),
+    ],
+    assignment: [
+      step("Complete one small part", "Read the actual requirements and finish one manageable part of the assignment."),
+      step("Check against requirements", "Verify that part and leave unfinished work clearly identified."),
+    ],
+    project: [
+      step("Build one small increment", "Choose and implement a narrowly scoped improvement."),
+      step("Test your work", "Check its intended behavior and correct important issues."),
+    ],
+    memorization: [
+      step("Recall a small set", "Retrieve a few items without notes, then check the ones you missed."),
+      step("Test yourself again", "Retry missed items without help."),
+    ],
+  };
+  if (workload === "easy") return compact[activity];
+  // A medium block keeps three visible actions and one smaller deliverable.
+  const full = ROUTINES[activity].steps;
+  return [full[0], compact[activity][0], compact[activity][1]].map(item => ({ ...item }));
+}

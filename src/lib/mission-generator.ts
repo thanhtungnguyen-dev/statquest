@@ -26,6 +26,7 @@ import {
 import { missionKindForTopic } from "./learning-map.ts";
 import { referencePlanningIssue } from "./study-records.ts";
 import { practicalRecovery } from "./practical-recovery.ts";
+import { analyzeStudyHistory, type StudyPersonalization } from "./study-personalization.ts";
 
 export type LearnerContext = Pick<
   LocalProfile,
@@ -52,6 +53,7 @@ type MissionBuildContext = {
   excludedLearningTargetKeys?: string[];
   allowCompletedTarget?: boolean;
   recentFeedback?: MissionFeedback | null;
+  personalization?: StudyPersonalization;
 };
 
 type GroundedMissionContent = Pick<
@@ -1225,7 +1227,7 @@ function contentForMissionKind(
     title: contextTitle ?? (content.explicitRequirement || !topic
       ? content.title
       : `${kind[0].toUpperCase()}${kind.slice(1)} ${topic.title}`),
-    objective: contextObjective ?? (content.explicitRequirement || !topic ? content.objective : approach.lead),
+    objective: contextObjective ?? (content.explicitRequirement || !topic ? content.objective : `Study ${topic.title}. ${approach.lead}`),
     steps: (contextual ?? approach.steps).map((step) => ({ ...step, instruction: step.instruction.trim() })),
     // Exact assignments retain their original grading requirements.
     // Flexible missions instead ask for evidence of the selected method.
@@ -1328,8 +1330,14 @@ export function generateDailyMission(
   );
   const kindContent = contentForMissionKind(baseContent, kind, topic, domain);
   // Only flexible study missions may be reshaped. Exact source tasks must remain intact.
+  const personalization = buildContext.personalization;
+  const recentFeedback = personalization?.latestFeedback ?? buildContext.recentFeedback;
+  const recurring = personalization?.recurringObstacle;
+  const selectedFeedback = recentFeedback && recurring
+    ? { ...recentFeedback, reasons: [recurring] }
+    : recentFeedback;
   const focusedRecovery = !kindContent.explicitRequirement
-    ? practicalRecovery(kind, buildContext.recentFeedback, topic?.title ?? goal.subject)
+    ? practicalRecovery(kind, selectedFeedback, topic?.title ?? goal.subject)
     : null;
   const content = {
     ...kindContent,
@@ -1341,10 +1349,10 @@ export function generateDailyMission(
     steps: workloadSteps(focusedRecovery?.steps ?? kindContent.steps, timePlan.workload, kind),
   };
   const minutes = allocateMinutes(goal.minutesPerDay, content.steps.length, kind);
-  const recovery = kind === "review" && buildContext.recentFeedback &&
-    (buildContext.recentFeedback.difficulty === "difficult" || buildContext.recentFeedback.confidence <= 2)
+  const recovery = kind === "review" && recentFeedback &&
+    (recentFeedback.difficulty === "difficult" || recentFeedback.confidence <= 2)
     ? "After recall, review one small worked example and retry independently."
-    : feedbackStrategy(buildContext.recentFeedback);
+    : feedbackStrategy(recentFeedback);
   const checkpoints = goal.minutesPerDay >= 90
     ? "Split long execution into manageable focus blocks; finish each with a tangible intermediate result and a quick check."
     : "";
@@ -1385,7 +1393,9 @@ export function generateDailyMission(
     sourceReferences: content.sourceReferences,
     learningTargetKey:
       content.learningTargetKey ?? (topic ? `topic:${topic.id}` : null),
-    recommendationReasons: target?.reasons ?? [],
+    recommendationReasons: focusedRecovery && recurring && personalization
+      ? [...(target?.reasons ?? []).slice(0, 2), `Similar difficulty on ${personalization.matchingDays} recent study days; practice the weak point again.`]
+      : target?.reasons ?? [],
     status: "active",
     evidence: null,
     feedback: null,
@@ -1454,25 +1464,6 @@ export function missionGenerationIssue(
   return referencePlanningIssue(goal);
 }
 
-function recentTopicFeedback(
-  state: StatQuestState,
-  goalId: string,
-  topicId: string | undefined,
-  dateKey: string,
-): MissionFeedback | null {
-  let latest: DailyMission | null = null;
-  for (const mission of state.missions) {
-    if (mission.goalId !== goalId || mission.status !== "completed" || !mission.feedback ||
-        (topicId !== undefined && mission.topicId !== topicId)) continue;
-    const date = mission.completedAt ? getLocalDateKey(new Date(mission.completedAt)) : mission.date;
-    if (date > dateKey || (mission.feedback.submittedAt &&
-        getLocalDateKey(new Date(mission.feedback.submittedAt)) > dateKey)) continue;
-    const time = mission.completedAt ?? mission.feedback.submittedAt;
-    const previousTime = latest?.completedAt ?? latest?.feedback?.submittedAt ?? "";
-    if (!latest || time > previousTime || (time === previousTime && mission.id < latest.id)) latest = mission;
-  }
-  return latest?.feedback ?? null;
-}
 
 function deliberatePracticeTarget(
   state: StatQuestState,
@@ -1556,7 +1547,7 @@ export function generateMissionForGoal(
       review: latestReview,
       mood: effectiveMood(state, dateKey),
       target,
-      recentFeedback: recentTopicFeedback(state, goalId, target?.topicId, dateKey),
+      personalization: analyzeStudyHistory(state.missions, goalId, target?.topicId ?? null, dateKey),
       excludedLearningTargetKeys: completedConcreteTaskKeys(state, goalId),
       allowCompletedTarget: target?.kind === "review",
     },
@@ -1652,7 +1643,7 @@ export function replaceActiveMissionInState(
       review: latestReviewForGoal(state.weeklyReviews, goal.id),
       mood: effectiveMood(state, dateKey),
       target,
-      recentFeedback: recentTopicFeedback(state, goal.id, target?.topicId, dateKey),
+      personalization: adjustment === "more-challenge" ? undefined : analyzeStudyHistory(state.missions, goal.id, target?.topicId ?? null, dateKey),
       excludedLearningTargetKeys:
         adjustment === undefined || adjustment === "different-topic"
           ? [

@@ -74,15 +74,20 @@ export function practicalRecovery(
   const plan = plans[reason];
   // Spaced review always starts with unaided recall. The targeted strategy
   // is applied afterwards, not before the first retrieval attempt.
+  const reviewMiddle: Record<RecoveryReason, Step[]> = {
+    forgot: [plan.steps[1], plan.steps[2]],
+    time: [plan.steps[0], plan.steps[1]],
+    hints: [plan.steps[1], plan.steps[2]],
+    mistakes: [plan.steps[1], plan.steps[2]],
+    difficult: [plan.steps[0], plan.steps[1]],
+  };
   const steps = kind === "review"
     ? [
         { title: "Recall without notes", instruction: "Explain the key ideas or try a familiar task before looking at notes." },
-        ...plan.steps.slice(reason === "mistakes" || reason === "difficult" || reason === "time" ? 0 : 1, 3),
+        ...reviewMiddle[reason],
         { title: "Recall again", instruction: "Check the gaps, close the material and try once more without help." },
-      ].slice(0, 4)
+      ]
     : plan.steps;
-  // Preserve the final recall even when a review plan has extra preparation.
-  if (kind === "review") steps[steps.length - 1] = { title: "Recall again", instruction: "Check the gaps, close the material and try once more without help." };
   return {
     reason,
     objective: plan.objective,

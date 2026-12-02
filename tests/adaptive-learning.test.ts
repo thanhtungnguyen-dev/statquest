@@ -1285,3 +1285,22 @@ test("feedback changes actual practice steps without changing budget or topic id
   assert.equal(recovered.xp, regular.xp);
   assert.equal(recovered.steps.reduce((sum, step) => sum + step.minutes, 0), 60);
 });
+
+
+test("recurring obstacles shape a new mission while explicit challenge overrides recovery", () => {
+  const g = goal({ minutesPerDay: 60, learningTopics: [topic("logic", "weak")] });
+  const prior = ["2026-08-17", "2026-08-19", "2026-08-20"].map((date, index) => {
+    const completedAt = new Date(date + "T12:00:00").toISOString();
+    return { ...generatedMission(g, g.learningTopics[0], date), status: "completed" as const, completedAt,
+      feedback: { difficulty: "difficult" as const, confidence: 2 as const,
+        reasons: index < 2 ? ["mistakes" as const] : [], submittedAt: completedAt } };
+  });
+  const state = { ...EMPTY_STATE, goals: [g], missions: prior };
+  const nextState = generateMissionForGoal(state, g.id, "2026-08-24");
+  const next = nextState.missions[0];
+  assert.equal(next.steps[0].title, "Review previous mistakes");
+  assert.match(next.recommendationReasons.join(" "), /2 recent study days/);
+  const adjusted = replaceActiveMissionInState(nextState, next.id, "2026-08-24", "more-challenge").missions[0];
+  assert.notEqual(adjusted.steps[0].title, "Review previous mistakes");
+  assert.equal(adjusted.rewardOpportunityId, next.rewardOpportunityId);
+});

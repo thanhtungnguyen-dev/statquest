@@ -6,21 +6,24 @@ export type ChecklistAction =
   | { type: "remove"; id: string }
   | { type: "move"; id: string; direction: -1 | 1 };
 
-export function checklistEditingIssue(state: StatQuestState, mission: DailyMission): string | null {
+export type ChecklistProtection = { readonly lockedMissionIds?: readonly string[]; readonly protectedStepIds?: readonly string[] };
+type ChecklistState = Pick<StatQuestState, "missions"> & Partial<Pick<StatQuestState, "focusSessions">>;
+
+export function checklistEditingIssue(state: ChecklistState, mission: DailyMission, protection: ChecklistProtection = {}): string | null {
   if (mission.status !== "active" || mission.xpAwarded) return "Only active missions can be edited.";
   if (mission.evidencePolicy !== "optional" || mission.learningTargetKey?.startsWith("source:")) {
     return "Required coursework and legacy missions keep their original checklist.";
   }
-  if (state.focusSessions.some(session => session.missionId === mission.id &&
+  if (protection.lockedMissionIds?.includes(mission.id) || (state.focusSessions ?? []).some(session => session.missionId === mission.id &&
     (session.status === "active" || session.status === "ready-to-complete"))) {
     return "Finish or cancel the linked Focus session before editing.";
   }
   return null;
 }
 
-function linked(state: StatQuestState, missionId: string, stepId: string): boolean {
+function linked(state: ChecklistState, missionId: string, stepId: string, protection: ChecklistProtection): boolean {
   // Preserve historical session-to-step references, including cancelled sessions.
-  return state.focusSessions.some(session => session.missionId === missionId && session.stepId === stepId);
+  return Boolean(protection.protectedStepIds?.includes(stepId)) || (state.focusSessions ?? []).some(session => session.missionId === missionId && session.stepId === stepId);
 }
 
 function validFields(action: { title: string; instruction: string; minutes: number }): boolean {
@@ -29,11 +32,11 @@ function validFields(action: { title: string; instruction: string; minutes: numb
     action.minutes >= 1 && action.minutes <= 240;
 }
 
-export function editMissionChecklist(
-  state: StatQuestState, missionId: string, action: ChecklistAction,
-): StatQuestState {
+export function editMissionChecklist<T extends ChecklistState>(
+  state: T, missionId: string, action: ChecklistAction, protection: ChecklistProtection = {},
+): T {
   const mission = state.missions.find(item => item.id === missionId);
-  if (!mission || checklistEditingIssue(state, mission)) return state;
+  if (!mission || checklistEditingIssue(state, mission, protection)) return state;
   const steps = [...mission.steps];
   const index = steps.findIndex(step => step.id === action.id);
   if (action.type === "add") {
@@ -43,7 +46,7 @@ export function editMissionChecklist(
       minutes: action.minutes, completed: false } satisfies MissionStep);
   } else {
     const step = steps[index];
-    if (!step || step.completed || linked(state, missionId, step.id)) return state;
+    if (!step || step.completed || linked(state, missionId, step.id, protection)) return state;
     if (action.type === "edit") {
       if (!validFields(action)) return state;
       steps[index] = { ...step, title: action.title.trim(), instruction: action.instruction.trim(),
@@ -55,7 +58,7 @@ export function editMissionChecklist(
     } else if (action.type === "move") {
       const next = index + action.direction;
       const neighbor = steps[next];
-      if (!neighbor || neighbor.completed || linked(state, missionId, neighbor.id)) return state;
+      if (!neighbor || neighbor.completed || linked(state, missionId, neighbor.id, protection)) return state;
       [steps[index], steps[next]] = [steps[next], steps[index]];
     }
   }

@@ -7,6 +7,7 @@ import { countDueReviewTargets, recommendNextTarget } from "./adaptive-learning.
 import { composeLearningMission, missionGenerationIssue, type LearnerContext } from "./mission-generator.ts";
 import { applyMissionFeedbackInState, completeMission } from "./progress.ts";
 import { isCalendarDate } from "./study-records.ts";
+import { editMissionChecklist, type ChecklistAction, type ChecklistProtection } from "./mission-checklist.ts";
 import type { DailyMission, LearningPlanningState, MissionEvidence, MissionFeedback } from "./types.ts";
 
 export const LEARNING_ENGINE_CONTRACT = 1 as const;
@@ -33,11 +34,43 @@ export function inspectLearningPlan(state: PortableLearningState, today: string)
   };
 }
 
+export type PortableMissionRequest = { goalId: string; dateKey: string; createdAt: string; intent: "recommended" | "extra"; learnerContext?: LearnerContext };
+
 export function planPortableMission(
   state: PortableLearningState,
-  request: { goalId: string; dateKey: string; createdAt: string; intent: "recommended" | "extra"; learnerContext?: LearnerContext },
+  request: PortableMissionRequest,
 ): DailyMission | null {
   return composeLearningMission(state, request.goalId, { ...request, rewardEligible: false });
+}
+
+/** Accept an exact preview against current state. Persist the result atomically in the host. */
+export function acceptPortableMission<T extends PortableLearningState>(
+  state: T, request: PortableMissionRequest, preview: DailyMission,
+): T {
+  const existing = state.missions.find(mission => mission.id === preview.id);
+  if (existing) {
+    // A retry must not replace an accepted or already completed mission.
+    if (existing.goalId === preview.goalId && existing.topicId === preview.topicId &&
+        existing.date === preview.date && existing.createdAt === preview.createdAt &&
+        existing.rewardOpportunityId === preview.rewardOpportunityId && !existing.rewardEligible &&
+        request.goalId === preview.goalId && request.dateKey === preview.date &&
+        request.createdAt === preview.createdAt) return state;
+    throw new Error("Mission ID already belongs to another record.");
+  }
+  const current = planPortableMission(state, request);
+  if (!current || JSON.stringify(current) !== JSON.stringify(preview)) {
+    throw new Error("Study context changed. Refresh the mission before accepting.");
+  }
+  return { ...state, missions: [current, ...state.missions] };
+}
+
+/** Host supplies canonical active and historical Focus links, never synthetic sessions. */
+export function editPortableChecklist<T extends PortableLearningState>(
+  state: T, missionId: string, action: ChecklistAction, protection: ChecklistProtection = {},
+): T {
+  const mission = state.missions.find(item => item.id === missionId);
+  if (!mission || mission.rewardEligible || mission.xpAwarded) return state;
+  return editMissionChecklist(state, missionId, action, protection);
 }
 
 /** Explicit checklist updates are independent of elapsed Focus time. */
@@ -59,6 +92,9 @@ export function completePortableMission<T extends PortableLearningState>(
 ): T {
   const mission = state.missions.find(item => item.id === missionId);
   if (!mission || mission.status !== "active" || mission.rewardEligible || mission.xpAwarded) return state;
+  if (Date.parse(evidence.submittedAt) < Date.parse(mission.createdAt)) {
+    throw new Error("Completion cannot precede mission creation.");
+  }
   const result = completeMission(mission, evidence);
   if (result.mission === mission) return state;
   return { ...state, missions: state.missions.map(item => item.id === missionId ? result.mission : item) };

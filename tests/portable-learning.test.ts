@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inspectLearningPlan, planPortableMission, setPortableStepCompletion, completePortableMission, recordPortableFeedback, type PortableLearningState } from "../src/lib/portable-learning.ts";
+import { inspectLearningPlan, planPortableMission, acceptPortableMission, editPortableChecklist, setPortableStepCompletion, completePortableMission, recordPortableFeedback, type PortableLearningState } from "../src/lib/portable-learning.ts";
 import { normalizeCreditedStudyFocus } from "../src/lib/credited-study-focus.ts";
 import { quickMissionFeedback } from "../src/lib/learning-map.ts";
 import type { LearningGoal, CreditedStudyFocus } from "../src/lib/types.ts";
@@ -29,7 +29,8 @@ test("host can plan and complete a mission without a timer, profile, XP or persi
   assert.equal(mission.xp, 0);
   assert.equal(mission.rewardEligible, false);
   assert.equal(mission.topicId, inspectLearningPlan(state, today).recommendation?.topicId);
-  let working = { ...state, missions: [mission] };
+  let working = acceptPortableMission(state, request, mission);
+  assert.equal(acceptPortableMission(working, request, mission), working);
   assert.equal(inspectLearningPlan(working, today).nextAction, "resume");
   assert.throws(() => completePortableMission(working, mission.id, { reflection: "", evidenceUrl: "", submittedAt: now }), /Complete every/);
   for (const step of mission.steps) working = setPortableStepCompletion(working, mission.id, step.id, true);
@@ -75,4 +76,39 @@ test("invalid date and missing sources cannot be silently treated as normal work
   }] }] };
   assert.equal(inspectLearningPlan(blocked, today).nextAction, "resolve");
   assert.throws(() => planPortableMission(blocked, request), /still being read/);
+});
+
+
+test("acceptance rejects stale or modified previews instead of overwriting current work", () => {
+  const preview = planPortableMission(state, request)!;
+  assert.throws(() => acceptPortableMission(state, request, { ...preview, title: "Untrusted title" }), /context changed/);
+  const changed = { ...state, creditedFocus: [credit("new", 1500)] };
+  assert.throws(() => acceptPortableMission(changed, request, preview), /context changed/);
+  const accepted = acceptPortableMission(state, request, preview);
+  const completedStep = setPortableStepCompletion(accepted, preview.id, preview.steps[0].id, true);
+  assert.equal(acceptPortableMission(completedStep, request, preview), completedStep);
+  assert.equal(completedStep.missions.length, 1);
+});
+
+test("portable checklist edits preserve host Focus links and reward-free mission identity", () => {
+  const preview = planPortableMission(state, request)!;
+  const accepted = acceptPortableMission(state, request, preview);
+  const first = preview.steps[0];
+  const action = { type: "edit" as const, id: first.id, title: "Review definitions", instruction: "", minutes: 15 };
+  assert.equal(editPortableChecklist(accepted, preview.id, action, { lockedMissionIds: [preview.id] }), accepted);
+  assert.equal(editPortableChecklist(accepted, preview.id, action, { protectedStepIds: [first.id] }), accepted);
+  const edited = editPortableChecklist(accepted, preview.id, action);
+  assert.equal(edited.missions[0].steps[0].title, action.title);
+  assert.equal(edited.missions[0].rewardOpportunityId, preview.rewardOpportunityId);
+  assert.equal(edited.missions[0].xp, 0);
+  assert.equal(edited.creditedFocus, state.creditedFocus);
+});
+
+test("portable completion timestamps cannot precede mission creation", () => {
+  const preview = planPortableMission(state, request)!;
+  let accepted = acceptPortableMission(state, request, preview);
+  for (const step of preview.steps) accepted = setPortableStepCompletion(accepted, preview.id, step.id, true);
+  assert.throws(() => completePortableMission(accepted, preview.id, {
+    reflection: "", evidenceUrl: "", submittedAt: new Date(Date.parse(now) - 1).toISOString(),
+  }), /precede mission creation/);
 });

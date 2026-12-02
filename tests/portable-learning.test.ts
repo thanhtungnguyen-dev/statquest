@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inspectLearningPlan, planPortableMission, acceptPortableMission, editPortableChecklist, setPortableStepCompletion, completePortableMission, recordPortableFeedback, type PortableLearningState } from "../src/lib/portable-learning.ts";
+import { inspectLearningPlan, planPortableMission, acceptPortableMission, editPortableChecklist, setPortableStepCompletion, completePortableMission, recordPortableFeedback, deferPortableMission, adjustPortableMission, type PortableLearningState } from "../src/lib/portable-learning.ts";
 import { normalizeCreditedStudyFocus } from "../src/lib/credited-study-focus.ts";
 import { quickMissionFeedback } from "../src/lib/learning-map.ts";
 import type { LearningGoal, CreditedStudyFocus } from "../src/lib/types.ts";
@@ -111,4 +111,59 @@ test("portable completion timestamps cannot precede mission creation", () => {
   assert.throws(() => completePortableMission(accepted, preview.id, {
     reflection: "", evidenceUrl: "", submittedAt: new Date(Date.parse(now) - 1).toISOString(),
   }), /precede mission creation/);
+});
+
+test("explicit deferral preserves work, suppresses routine same-day regeneration and allows manual practice", () => {
+  const mission = planPortableMission(state, request)!;
+  const accepted = acceptPortableMission(state, request, mission);
+  const partial = setPortableStepCompletion(accepted, mission.id, mission.steps[0].id, true);
+  assert.equal(deferPortableMission(partial, mission.id, request, { lockedMissionIds: [mission.id] }), partial);
+  const deferred = deferPortableMission(partial, mission.id, request);
+  assert.equal(deferred.missions[0].status, "abandoned");
+  assert.equal(deferred.missions[0].carryoverDecision, "skipped");
+  assert.equal(deferred.missions[0].deferredDay, today);
+  assert.equal(deferred.missions[0].steps[0].completed, true);
+  assert.equal(deferred.goals, state.goals);
+  assert.equal(deferred.creditedFocus, state.creditedFocus);
+  assert.equal(inspectLearningPlan(deferred, today).nextAction, "rest");
+  assert.equal(planPortableMission(deferred, request), null);
+  assert.ok(planPortableMission(deferred, { ...request, intent: "extra" }));
+  assert.ok(inspectLearningPlan(deferred, "2026-08-25").recommendation);
+  assert.equal(deferPortableMission(deferred, mission.id, request), deferred);
+});
+
+test("urgent work remains eligible after deferral; no mastery or time is awarded", () => {
+  const urgent = { ...state, goals: [{ ...goal, deadline: today }], prioritizeUrgentWork: true };
+  const mission = planPortableMission(urgent, request)!;
+  const accepted = acceptPortableMission(urgent, request, mission);
+  const deferred = deferPortableMission(accepted, mission.id, request);
+  assert.equal(inspectLearningPlan(deferred, today).recommendation?.priority, "urgent");
+  assert.equal(deferred.goals, urgent.goals);
+  assert.equal(deferred.creditedFocus, urgent.creditedFocus);
+});
+
+test("portable adjustments are deterministic, preserve history and cannot discard completed or linked steps", () => {
+  const mission = planPortableMission(state, request)!;
+  const accepted = acceptPortableMission(state, request, mission);
+  const adjusted = adjustPortableMission(accepted, mission.id, "less-time", request);
+  assert.deepEqual(adjusted, adjustPortableMission(structuredClone(accepted), mission.id, "less-time", request));
+  assert.equal(adjusted.missions.length, 2);
+  const [replacement, original] = adjusted.missions;
+  assert.equal(replacement.replacementOf, mission.id);
+  assert.equal(replacement.rewardOpportunityId, mission.rewardOpportunityId);
+  assert.equal(replacement.createdAt, now);
+  assert.equal(replacement.xp, 0);
+  assert.equal(replacement.steps.reduce((sum, step) => sum + step.minutes, 0), 35);
+  assert.equal(original.status, "abandoned");
+  assert.deepEqual(original.steps, mission.steps);
+  assert.equal(adjusted.creditedFocus, state.creditedFocus);
+  assert.equal(adjustPortableMission(adjusted, mission.id, "less-time", request), adjusted);
+  const protection = { protectedStepIds: [mission.steps[0].id] };
+  assert.equal(adjustPortableMission(accepted, mission.id, "less-time", request, protection), accepted);
+  assert.equal(adjustPortableMission(accepted, mission.id, "less-time", request, { lockedMissionIds: [mission.id] }), accepted);
+  const partial = setPortableStepCompletion(accepted, mission.id, mission.steps[0].id, true);
+  assert.equal(adjustPortableMission(partial, mission.id, "less-time", request), partial);
+  const strict = { ...accepted, missions: [{ ...mission, evidencePolicy: "required" as const }] };
+  assert.equal(adjustPortableMission(strict, mission.id, "less-time", request), strict);
+  assert.throws(() => deferPortableMission(accepted, mission.id, { ...request, createdAt: "invalid" }), /Lifecycle event/);
 });

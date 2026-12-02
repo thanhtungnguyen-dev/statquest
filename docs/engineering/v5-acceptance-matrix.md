@@ -36,3 +36,6 @@ Verified 058c63c: 244/244 tests, 124/124 for each timezone, zero audit findings,
 
 
 Verified revision 3ef7b33: 247/247 unit/regression tests, 124/124 per timezone, zero dependency findings, CI and browser audit passed. Benchmark median 97.53 ms, p95 268.70 ms (15 samples). Latest revision adds explicit host priority bands for confirmed urgent work and required tasks; confirmed overdue task dates are recognized, while names such as 'Exam tomorrow' are not treated as dates. Existing active timer/break remains first. Medium routines now use distinct preparation steps. Final gate requires latest revision verification and documented user-acceptance limitations.
+
+
+Verified b432797: 249/249 tests, both 124/124 timezone suites, 0 dependency findings, CI passed. Benchmark median 118.24 ms, p95 165.79 ms (15 samples). Added portable lifecycle actions for explicit deferral and safe adjustment, with deterministic timestamp and host Focus protection tests. Final browser/CI verification required for latest revision. The deferral policy is a product default, not measured learner efficacy.

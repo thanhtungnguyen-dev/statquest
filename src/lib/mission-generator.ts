@@ -1601,12 +1601,13 @@ function targetFromMission(
   };
 }
 
-export function replaceActiveMissionInState(
-  state: StatQuestState,
+export function replaceActiveMissionInState<T extends LearningPlanningState & { profile?: LocalProfile | null }>(
+  state: T,
   missionId: string,
   dateKey: string,
   adjustment?: MissionAdjustment,
-): StatQuestState {
+  options: { createdAt?: string; learnerContext?: LearnerContext } = {},
+): T {
   const original = state.missions.find((mission) => mission.id === missionId);
   if (!original || original.status !== "active" || original.xpAwarded) return state;
   const goal = state.goals.find(
@@ -1658,14 +1659,15 @@ export function replaceActiveMissionInState(
     { ...goal, minutesPerDay: adjustedMinutes },
     original.pace,
     dateKey,
-    state.profile ?? undefined,
+    options.learnerContext ?? state.profile ?? undefined,
     original.rewardEligible,
     {
       id: nextId,
-      review: latestReviewForGoal(state.weeklyReviews, goal.id),
+      createdAt: options.createdAt,
+      review: latestReviewForGoal(state.weeklyReviews.filter(review => studyDateKey(review.createdAt, state.studyCalendar) <= dateKey), goal.id),
       mood: effectiveMood(state, dateKey),
       target,
-      personalization: adjustment === "more-challenge" ? undefined : analyzeStudyHistory(state.missions, goal.id, target?.topicId ?? null, dateKey),
+      personalization: adjustment === "more-challenge" ? undefined : analyzeStudyHistory(state.missions, goal.id, target?.topicId ?? null, dateKey, state.studyCalendar),
       excludedLearningTargetKeys:
         adjustment === undefined || adjustment === "different-topic"
           ? [

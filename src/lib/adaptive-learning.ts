@@ -81,6 +81,7 @@ type GoalHistory = {
   latestReview: LearningPlanningState["weeklyReviews"][number] | null;
   latestCompletedMission: Map<string, DailyMission>;
   skipsToday: Map<string, number>;
+  deferredTopicsToday: Set<string>;
   focusMinutesToday: number;
   completedMissionToday: boolean;
   completedSourceFacts: Set<string>;
@@ -94,7 +95,7 @@ function indexHistory(state: LearningPlanningState, today: string): Map<string, 
     if (!entry) {
       entry = {
         lastCompletion: new Map(), latestActivity: null, studyDays: new Set(), latestReview: null,
-        latestCompletedMission: new Map(), skipsToday: new Map(), focusMinutesToday: 0, completedMissionToday: false, completedSourceFacts: new Set(),
+        latestCompletedMission: new Map(), skipsToday: new Map(), deferredTopicsToday: new Set(), focusMinutesToday: 0, completedMissionToday: false, completedSourceFacts: new Set(),
       };
       index.set(id, entry);
     }
@@ -108,7 +109,10 @@ function indexHistory(state: LearningPlanningState, today: string): Map<string, 
     if (topicId && date > (entry.lastCompletion.get(topicId) ?? "")) entry.lastCompletion.set(topicId, date);
   };
   for (const mission of state.missions) {
-    if (mission.status === "abandoned" && mission.topicId && mission.date === today) {
+    if (mission.status === "abandoned" && mission.topicId && mission.carryoverDecision === "skipped" && mission.deferredDay === today) {
+      get(mission.goalId).deferredTopicsToday.add(mission.topicId);
+    }
+    if (mission.status === "abandoned" && mission.topicId && (mission.deferredDay ?? mission.date) === today) {
       const entry = get(mission.goalId);
       entry.skipsToday.set(mission.topicId, (entry.skipsToday.get(mission.topicId) ?? 0) + 1);
     }
@@ -390,6 +394,7 @@ function rankTopic(
   const urgent = (assessment && assessment.days <= POLICY.urgentDays) ||
     (deadlineDays >= 0 && deadlineDays <= POLICY.urgentDays) ||
     (oneOffTask && taskDays <= POLICY.urgentDays);
+  if (automatic && history?.deferredTopicsToday.has(topic.id) && !urgent && !oneOffTask) return null;
   const latest = history?.latestCompletedMission.get(topic.id);
   const outcome = latest?.feedback && isCalendarDate(feedbackStudyDay(latest.feedback, state.studyCalendar)) && feedbackStudyDay(latest.feedback, state.studyCalendar) <= today
     ? classifyLearningOutcome(latest.feedback) : null;

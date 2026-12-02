@@ -204,6 +204,8 @@ export interface DailyMission {
   createdAt: string;
   completedAt: string | null;
   completedDay?: string;
+  /** Explicit portable deferral day; never counts as completed learning. */
+  deferredDay?: string;
 }
 
 export interface StreakState {

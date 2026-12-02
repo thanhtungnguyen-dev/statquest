@@ -25,3 +25,7 @@ For the supplied LockIn v1.0.0 archive, see [LockIn source compatibility](lockin
 
 
 Portable calendar policy: optional studyCalendar uses system local time or fixed offset matching LockIn. Portable completion and feedback record event dates; topic retention uses those dates. Date-only arithmetic uses UTC calendar ordinals, not elapsed 24-hour local periods. Legacy timestamp-only history uses the current calendar as fallback. Host must persist all returned fields and keep calendar policy consistent during preview/acceptance.
+
+
+## Explicit lifecycle operations
+`deferPortableMission` records a user-selected deferral day, preserving checked steps in the abandoned historical record. Routine automatic recommendations for that topic are suppressed only on that calendar day. Urgent/required work remains eligible and manual extra practice is still available. Due counts remain advisory; deferral never rewrites the review date. `adjustPortableMission` uses the shared adjustment composer (less time, challenge, different topic, deliberate review), only for untouched flexible missions without protected step references. Completed/linked steps can instead be retained and remaining steps edited. Both operations reject active host Focus locks and validate event date, never award credit or mastery, and are idempotent on an already replaced/abandoned ID. The host must atomically remap or update the existing Plan card, preserve historical links and never start another timer. These functions are not wired into LockIn yet.

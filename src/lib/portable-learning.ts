@@ -3,13 +3,13 @@
  * XP ledger, Focus timer or network dependency.
  * Hosts persist results atomically and own all actual Focus accounting.
  */
-import { countDueReviewTargets, recommendNextTarget } from "./adaptive-learning.ts";
-import { composeLearningMission, missionGenerationIssue, type LearnerContext } from "./mission-generator.ts";
+import { countDueReviewTargets, isConfirmedTaskTopic, recommendNextTarget } from "./adaptive-learning.ts";
+import { composeLearningMission, missionGenerationIssue, replaceActiveMissionInState, type LearnerContext } from "./mission-generator.ts";
 import { applyMissionFeedbackInState, completeMission } from "./progress.ts";
-import { isCalendarDate } from "./study-records.ts";
+import { isCalendarDate, referencePlanningIssue } from "./study-records.ts";
 import { studyDateKey, validateStudyCalendar } from "./study-calendar.ts";
 import { editMissionChecklist, type ChecklistAction, type ChecklistProtection } from "./mission-checklist.ts";
-import type { DailyMission, LearningPlanningState, MissionEvidence, MissionFeedback } from "./types.ts";
+import type { DailyMission, LearningPlanningState, MissionAdjustment, MissionEvidence, MissionFeedback } from "./types.ts";
 
 export const LEARNING_ENGINE_CONTRACT = 1 as const;
 export type PortableLearningState = Omit<LearningPlanningState, "focusSessions" | "creditedFocus"> &
@@ -114,4 +114,63 @@ export function recordPortableFeedback<T extends PortableLearningState>(
   const submittedDay = studyDateKey(feedback.submittedAt, state.studyCalendar);
   if (!isCalendarDate(submittedDay)) return state;
   return applyMissionFeedbackInState(state, missionId, { ...feedback, submittedDay }, state.studyCalendar ?? { mode: "auto" });
+}
+
+/** Explicit lifecycle actions. The host supplies current Focus locks and commits
+ * mission/Plan changes together. None of these operations credits work. */
+export type PortableChangeRequest = {
+  dateKey: string;
+  createdAt: string;
+  learnerContext?: LearnerContext;
+};
+
+function validateChangeDate(state: PortableLearningState, mission: DailyMission, request: PortableChangeRequest): void {
+  validateStudyCalendar(state.studyCalendar);
+  if (!isCalendarDate(request.dateKey) || studyDateKey(request.createdAt, state.studyCalendar) !== request.dateKey ||
+      Date.parse(request.createdAt) < Date.parse(mission.createdAt)) {
+    throw new Error("Lifecycle event must match the study calendar and follow mission creation.");
+  }
+}
+
+function activePortableMission(state: PortableLearningState, missionId: string): DailyMission | undefined {
+  return state.missions.find(item => item.id === missionId && item.status === "active" && !item.rewardEligible && !item.xpAwarded);
+}
+
+/** Defer optional work until another day. Retain partial checklist progress
+ * in the historical record; do not move its review date or claim completion.
+ * Urgent and required tasks remain eligible even after an explicit deferral. */
+export function deferPortableMission<T extends PortableLearningState>(
+  state: T, missionId: string, request: PortableChangeRequest, protection: ChecklistProtection = {},
+): T {
+  const mission = activePortableMission(state, missionId);
+  if (!mission || protection.lockedMissionIds?.includes(mission.id)) return state;
+  validateChangeDate(state, mission, request);
+  return { ...state, missions: state.missions.map(item => item.id === missionId
+    ? { ...item, status: "abandoned" as const, carryoverDecision: "skipped" as const, deferredDay: request.dateKey }
+    : item) };
+}
+
+/** Replace an untouched flexible checklist using the shared composer. Once
+ * work has begun, edit unfinished steps instead of silently restarting it.
+ * Keep the old record and its ID; a host must remap the Plan card atomically. */
+export function adjustPortableMission<T extends PortableLearningState>(
+  state: T, missionId: string, adjustment: MissionAdjustment,
+  request: PortableChangeRequest, protection: ChecklistProtection = {},
+): T {
+  const mission = activePortableMission(state, missionId);
+  if (!mission || mission.evidencePolicy !== "optional" || mission.learningTargetKey?.startsWith("source:") ||
+      protection.lockedMissionIds?.includes(mission.id) ||
+      mission.steps.some(step => step.completed || protection.protectedStepIds?.includes(step.id))) return state;
+  if (!["less-time", "more-challenge", "different-topic", "review"].includes(adjustment)) return state;
+  validateChangeDate(state, mission, request);
+  const goal = state.goals.find(item => item.id === mission.goalId && item.status === "active");
+  if (!goal || referencePlanningIssue(goal)) return state;
+  const topic = goal.learningTopics?.find(item => item.id === mission.topicId);
+  if (topic && isConfirmedTaskTopic(goal, topic)) return state;
+  if (adjustment === "less-time" && mission.steps.reduce((sum, step) => sum + step.minutes, 0) <= 15) return state;
+  if (adjustment === "review" && (!topic || mission.kind === "review")) return state;
+  if (adjustment === "more-challenge" && mission.difficulty === "hard") return state;
+  return replaceActiveMissionInState(state, missionId, request.dateKey, adjustment, {
+    createdAt: request.createdAt, learnerContext: request.learnerContext,
+  });
 }

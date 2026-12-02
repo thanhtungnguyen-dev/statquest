@@ -27,3 +27,6 @@ Source-aware compatibility added: `lockin-context.ts` and `lockin-context.test.t
 
 
 Configured calendar support implemented in study-calendar.ts with fixed-offset and stable event-day tests. Legacy records without saved event days retain calendar-based fallback. Latest CI verification required.
+
+
+Added a synthetic coursework scenario audit and repeatable planning benchmark (12 goals, 240 topics, 10,000 mission records, 15 samples). Report actual diagnostic output after CI. Synthetic relevance checks are not evidence of real learner outcomes. Performance is a Node benchmark, not a Windows renderer benchmark.

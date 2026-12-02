@@ -11,7 +11,7 @@ Source inspected: user-supplied LockIn-source.zip, SHA-256 c399d07b7fbc7cce1c86a
 | src/lib/rank.ts, CalendarView.tsx | Canonical totals use focus.daily. | Global budget reads that aggregate once; goal credit is a subset, not another total. |
 | src/lib/plan.ts | Moving a card to done sets doneAt. | Do not auto-complete learning mission, infer mastery or award Focus. |
 | src/lib/review-cap.ts | Memory cap counts cards in Today and already-reviewed cards. | Separate advisory Memory counts; do not consume cap with topic reviews. |
-| src/lib/time.ts | Host can use system timezone or a fixed offset. | Explicit host day keys for Focus; mission/feedback fixed-offset semantics still require alignment before merge. |
+| src/lib/time.ts | Host can use system timezone or a fixed offset. | Explicit host day keys for Focus; mission/feedback fixed-offset alignment is implemented in the portable engine; host persistence still needs verification. |
 | src/types.ts | No learning tab, goal/topic schema or mission linkage. | Keep standalone boundary; do not pretend tags/title match a goal. |
 
 ## Host integration rules
@@ -21,7 +21,7 @@ Source inspected: user-supplied LockIn-source.zip, SHA-256 c399d07b7fbc7cce1c86a
 4. Never infer completion from Plan status or timer expiry. User confirms steps and learning completion explicitly; feedback is separate.
 5. Use existing canonical Focus reducer and rank accounting unchanged. Do not sum daily totals, session credit and plan.focusedSec.
 6. Retain the existing Memory cap and scheduling. Do not create duplicate review cards when showing topic review dates.
-7. Before actual merge, implement a durable host-side mapping, explicit completion-day persistence for partial credits if desired, configured-timezone parity for learning timestamps, atomic backup/migration and Windows regression tests. Current adapter is intentionally conservative and cannot restore pruned history.
+7. Before actual merge, implement a durable host-side mapping, explicit completion-day persistence for partial credits if desired, atomic backup/migration and Windows regression tests. Current adapter is intentionally conservative and cannot restore pruned history.
 
 
 Configured calendar alignment: the adapter passes the exact Auto/fixed-offset policy into the planning engine. Portable completions and feedback persist their event day, and topic updates preserve lastStudiedDay. Existing date-only deadlines and review appointments are not shifted. Legacy timestamp-only records use the selected calendar at read time, not a reconstructed historical offset. Actual host persistence, migration and real Windows verification remain deferred.

@@ -1,0 +1,7 @@
+# Practical mission engine V5 — implementation notes
+
+Scope: independent StatQuest upgrade; no external services or integration. Retain V4 ranking, confirmed source facts, review anchors, mastery deltas, reward opportunities and canonical Focus accounting.
+
+Changes: reduce template duplication; use simple lecture/tutorial/exam routines only for explicitly named activity contexts; keep source-specific required work intact. New flexible missions support optional notes, legacy and explicit requirements keep strict evidence. Four quick self-reported outcomes reuse the existing feedback classifications. Global automatic ranking stops routine work at the recorded daily budget, but manual practice, urgent work, confirmed tasks and due reviews remain possible. Step minutes are estimates, not proof of learning.
+
+Known limitations: context recognition uses explicit labels and does not infer real schedules or understand arbitrary course content. Existing feedback is self-reported, not independently verified. Manual checklist editing and richer context-aware strategies remain future work. Full CI is blocked by the pre-existing cross-spawn critical advisory reported in run 46814079971; no security gate was disabled. Browser and unit regression results must be checked before merging.

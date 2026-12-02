@@ -126,7 +126,7 @@ import {
 } from "@/lib/progression-visuals";
 import { weeklyStudyAnalytics } from "@/lib/study-analytics";
 import { recommendNextTarget } from "@/lib/adaptive-learning";
-import { goalCompletionSummary } from "@/lib/learning-map";
+import { goalCompletionSummary, quickMissionFeedback } from "@/lib/learning-map";
 import { deriveEntryExperience } from "@/lib/entry-experience";
 
 type FocusProfileDraft = {
@@ -1609,6 +1609,13 @@ export default function Home() {
     setSelectedMissionId("");
     setEvidenceError("");
     setMissionError("");
+  }
+
+  function submitQuickFeedback(quality: Parameters<typeof quickMissionFeedback>[0]) {
+    if (!pendingFeedbackMission) return;
+    const feedback = quickMissionFeedback(quality, new Date().toISOString());
+    setAppState(current => applyMissionFeedbackInState(current, pendingFeedbackMission.id, feedback));
+    setFeedbackDraft({ difficulty: "about-right", confidence: 3, reasons: [] });
   }
 
   function submitMissionFeedback(event: FormEvent<HTMLFormElement>) {
@@ -3137,8 +3144,18 @@ export default function Home() {
                <div>
                  <span>COMPLETION FEEDBACK</span>
                  <strong>{pendingFeedbackMission.subject}</strong>
-                 <small>This updates mastery and review timing. It awards no XP.</small>
+                 <small>This updates your estimated mastery and review timing using your own feedback. It awards no XP.</small>
                </div>
+               <div className="button-row compact-actions" role="group" aria-label="How well did you understand the material?">
+                 {([
+                   ["weak", "Not yet"], ["assisted", "Partly understood"],
+                   ["success", "Understood"], ["strong-success", "Can apply independently"],
+                 ] as const).map(([quality, label]) => (
+                   <button key={quality} type="button" className="secondary-button" onClick={() => submitQuickFeedback(quality)}>{label}</button>
+                 ))}
+               </div>
+               <details>
+                 <summary>Detailed feedback (optional)</summary>
                <label>
                  Difficulty
                  <select
@@ -3196,6 +3213,7 @@ export default function Home() {
                  ))}
                </fieldset>
                <button className="primary-button" type="submit">Update learning map</button>
+               </details>
              </form>
            )}
 

@@ -1188,14 +1188,42 @@ function contentForMissionKind(
       ],
     },
   };
+  // Treat explicit activity labels as context, not as proof of a scheduled deadline.
+  // Confirmed one-off assignments always keep their exact source requirements.
+  const activity = topic?.title ?? content.title;
+  const context = /\b(?:tutorial|recitation|problem set)\b/i.test(activity) ? "tutorial"
+    : /\b(?:exam|midterm|final exam|quiz|test preparation)\b/i.test(activity) ? "exam"
+    : /\b(?:lecture|lesson)\b/i.test(activity) ? "lecture" : null;
+  const routines: Record<"tutorial" | "exam" | "lecture", MissionTemplate["steps"]> = {
+    tutorial: [
+      { title: "Review the related material", instruction: "Review the concepts needed for this tutorial." },
+      { title: "Attempt the tutorial questions", instruction: "Try the available questions independently before checking solutions." },
+      { title: "Check your answers", instruction: "Correct mistakes and mark any questions you still cannot solve." },
+      { title: "Retry one difficult question", instruction: "Try it again without looking at the solution." },
+    ],
+    exam: [
+      { title: "Review key topics", instruction: "Identify the important topics and any gaps using your available course material." },
+      { title: "Practice without notes", instruction: "Attempt relevant questions or a mock exam if you have one." },
+      { title: "Review mistakes", instruction: "Check answers and identify what caused each error." },
+      { title: "Retry weak questions", instruction: "Solve the questions you missed without using the answer key." },
+    ],
+    lecture: [
+      { title: "Learn the key ideas", instruction: "Read the lecture and identify its main concepts." },
+      { title: "Work through examples", instruction: "Use the available lecture examples to understand the method." },
+      { title: "Practice independently", instruction: "Attempt a relevant exercise or explain one idea without notes." },
+      { title: "Check your understanding", instruction: "Check the result and mark anything that still needs review." },
+    ],
+  };
   const approach = approaches[kind];
+  const contextual = !content.explicitRequirement && context && (kind === "learn" || kind === "practice")
+    ? routines[context] : null;
   return {
     ...content,
     title: content.explicitRequirement || !topic
       ? content.title
       : `${kind[0].toUpperCase()}${kind.slice(1)} ${topic.title}`,
     objective: content.explicitRequirement || !topic ? content.objective : approach.lead,
-    steps: approach.steps.map((step) => ({ ...step, instruction: step.instruction.trim() })),
+    steps: (contextual ?? approach.steps).map((step) => ({ ...step, instruction: step.instruction.trim() })),
     // Exact assignments retain their original grading requirements.
     // Flexible missions instead ask for evidence of the selected method.
     evidenceRequirements: content.explicitRequirement || !topic ? content.evidenceRequirements : [
@@ -1301,7 +1329,10 @@ export function generateDailyMission(
     steps: workloadSteps(kindContent.steps, timePlan.workload, kind),
   };
   const minutes = allocateMinutes(goal.minutesPerDay, content.steps.length, kind);
-  const recovery = feedbackStrategy(buildContext.recentFeedback);
+  const recovery = kind === "review" && buildContext.recentFeedback &&
+    (buildContext.recentFeedback.difficulty === "difficult" || buildContext.recentFeedback.confidence <= 2)
+    ? "After recall, review one small worked example and retry independently."
+    : feedbackStrategy(buildContext.recentFeedback);
   const firstGuidance = [recovery || scaffolding, learnerGuidance, strategy, checkpoints].filter(Boolean);
   const checkpoints = goal.minutesPerDay >= 90
     ? "Split long execution into manageable focus blocks; finish each with a tangible intermediate result and a quick check."

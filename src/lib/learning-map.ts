@@ -217,6 +217,15 @@ function addLocalDays(dateKey: string, days: number): string {
   return localDateKey(date.toISOString());
 }
 
+export function quickMissionFeedback(quality: LearningOutcomeQuality, submittedAt: string): MissionFeedback {
+  switch (quality) {
+    case "weak": return { difficulty: "difficult", confidence: 2, reasons: [], submittedAt };
+    case "assisted": return { difficulty: "about-right", confidence: 3, reasons: ["needed-hints"], submittedAt };
+    case "success": return { difficulty: "about-right", confidence: 4, reasons: [], submittedAt };
+    case "strong-success": return { difficulty: "about-right", confidence: 5, reasons: ["independent"], submittedAt };
+  }
+}
+
 export function classifyLearningOutcome(
   feedback: MissionFeedback,
 ): LearningOutcomeQuality {

@@ -21,9 +21,15 @@ export type AdaptiveTarget = {
   difficulty: MissionDifficulty;
   estimatedMinutes: number;
   reasons: string[];
+  priority?: "urgent" | "required";
 };
 
 type RankedTarget = AdaptiveTarget & { score: number };
+
+function compareRankedTargets(a: RankedTarget, b: RankedTarget): number {
+  const band = (target: RankedTarget) => target.priority === "urgent" ? 2 : target.priority === "required" ? 1 : 0;
+  return band(a) - band(b) || a.score - b.score;
+}
 
 function learnerFacingTarget(target: RankedTarget): AdaptiveTarget {
   return {
@@ -34,6 +40,7 @@ function learnerFacingTarget(target: RankedTarget): AdaptiveTarget {
     difficulty: target.difficulty,
     estimatedMinutes: target.estimatedMinutes,
     reasons: target.reasons,
+    ...(target.priority ? { priority: target.priority } : {}),
   };
 }
 
@@ -234,6 +241,7 @@ type AssessmentIndex = {
   topicPositions: Map<string, number[]>;
   assessments: Map<string, Map<number, UpcomingAssessment[]>>;
   taskKeys: Set<string>;
+  taskDeadlines: Map<string, number>;
 };
 
 function sourceKey(fileId: string, excerpt: string): string {
@@ -244,10 +252,18 @@ function indexAssessments(goal: LearningGoal, today: string): AssessmentIndex {
   const topicPositions = new Map<string, number[]>();
   const assessments = new Map<string, Map<number, UpcomingAssessment[]>>();
   const taskKeys = new Set<string>();
+  const taskDeadlines = new Map<string, number>();
   for (const detail of goal.courseDetails) {
     if (!detail.confirmed) continue;
     const { fileId, excerpt } = detail.sourceReference;
-    if (detail.kind === "task") taskKeys.add(sourceKey(fileId, excerpt));
+    if (detail.kind === "task") {
+      const key = sourceKey(fileId, excerpt);
+      taskKeys.add(key);
+      if (isCalendarDate(detail.date)) {
+        const days = daysFrom(today, detail.date);
+        if (Number.isFinite(days)) taskDeadlines.set(key, Math.min(days, taskDeadlines.get(key) ?? Infinity));
+      }
+    }
     const position = detailIndex(detail);
     if (position === null) continue;
     if (detail.kind !== "assessment") {
@@ -266,7 +282,7 @@ function indexAssessments(goal: LearningGoal, today: string): AssessmentIndex {
     byPosition.set(position, candidates);
     assessments.set(fileId, byPosition);
   }
-  return { topicPositions, assessments, taskKeys };
+  return { topicPositions, assessments, taskKeys, taskDeadlines };
 }
 
 function assessmentForTopic(
@@ -369,8 +385,11 @@ function rankTopic(
       history?.completedSourceFacts.has(sourceKey(reference.fileId, reference.excerpt)))) return null;
   const assessment = assessmentForTopic(topic, assessmentIndex);
   const deadlineDays = goal.deadline ? daysFrom(today, goal.deadline) : Infinity;
+  const taskDays = Math.min(Infinity, ...topic.sourceReferences.map(reference =>
+    assessmentIndex.taskDeadlines.get(sourceKey(reference.fileId, reference.excerpt)) ?? Infinity));
   const urgent = (assessment && assessment.days <= POLICY.urgentDays) ||
-    (deadlineDays >= 0 && deadlineDays <= POLICY.urgentDays);
+    (deadlineDays >= 0 && deadlineDays <= POLICY.urgentDays) ||
+    (oneOffTask && taskDays <= POLICY.urgentDays);
   const latest = history?.latestCompletedMission.get(topic.id);
   const outcome = latest?.feedback && isCalendarDate(feedbackStudyDay(latest.feedback, state.studyCalendar)) && feedbackStudyDay(latest.feedback, state.studyCalendar) <= today
     ? classifyLearningOutcome(latest.feedback) : null;
@@ -396,6 +415,9 @@ function rankTopic(
   if (oneOffTask) {
     score += 175;
     reasons.push("A confirmed course requirement still needs completion");
+    if (taskDays <= POLICY.urgentDays) {
+      reasons.unshift(taskDays < 0 ? "Confirmed coursework is overdue" : taskDays === 0 ? "Confirmed coursework is due today" : `Confirmed coursework is due in ${taskDays} days`);
+    }
   } else if (scheduledKind === "review" && topic.nextReviewDate) {
     const overdue = Math.max(0, -daysFrom(today, topic.nextReviewDate));
     score += POLICY.review + Math.min(POLICY.overdueCap, overdue);
@@ -497,6 +519,8 @@ function rankTopic(
     difficulty,
     estimatedMinutes,
     reasons: [...new Set(reasons)].slice(0, 3),
+    ...(state.prioritizeUrgentWork && automatic && (urgent || oneOffTask)
+      ? { priority: urgent ? "urgent" as const : "required" as const } : {}),
     score,
   };
 }
@@ -526,8 +550,8 @@ function bestForGoal(
     if (topic.id === excludeTopicId) continue;
     const candidate = rankTopic(state, goal, topic, today, history, assessments, automatic);
     const order = orderFor(topic);
-    if (candidate && (!best || candidate.score > best.score ||
-      (candidate.score === best.score && (order < bestOrder ||
+    if (candidate && (!best || compareRankedTargets(candidate, best) > 0 ||
+      (compareRankedTargets(candidate, best) === 0 && (order < bestOrder ||
         (order === bestOrder && candidate.topicId.localeCompare(best.topicId) < 0))))) {
       best = candidate;
       bestOrder = order;
@@ -565,8 +589,8 @@ export function recommendNextTarget(
     if (goal.status !== "active" || busyGoals.has(goal.id)) continue;
     const target = bestForGoal(state, goal, today, history.get(goal.id), undefined, true);
     if (!target) continue;
-    if (!best || target.score > best.score ||
-      (target.score === best.score && (goal.position < bestPosition ||
+    if (!best || compareRankedTargets(target, best) > 0 ||
+      (compareRankedTargets(target, best) === 0 && (goal.position < bestPosition ||
         (goal.position === bestPosition && (target.topicId.localeCompare(best.topicId) < 0 ||
           (target.topicId === best.topicId && target.goalId.localeCompare(best.goalId) < 0)))))) {
       best = target;

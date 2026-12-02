@@ -46,3 +46,42 @@ test("Memory workload is separate and backlog alone does not prevent rest", () =
   const due = { ...learning, goals: [{ ...goal, learningTopics: [{ ...goal.learningTopics[0], status: "comfortable" as const, mastery: 70, attemptCount: 1, nextReviewDate: today }] }] };
   assert.equal(inspectLockInStudyDay(memory, due, [], today).action.kind, "study");
 });
+
+test("confirmed urgent work is visible ahead of routine reviews and board tasks, even after budget", () => {
+  const urgent: LearningGoal = { ...goal, id: "urgent", subject: "Exam preparation", deadline: today };
+  const overdue: LearningGoal = { ...goal, id: "review", position: 0, learningTopics: [{
+    ...goal.learningTopics[0], status: "comfortable", mastery: 80, attemptCount: 1, nextReviewDate: "2026-10-01",
+  }] };
+  const snapshot: LockInLearningSnapshot = { ...host, plan: { items: [item("top", "ready", "top")] },
+    cards: [{ id: "memory", column: "r3", dueAt: today }],
+    focus: { ...host.focus, daily: { [today]: 3600 } } };
+  const result = inspectLockInStudyDay(snapshot, { ...learning, goals: [overdue, urgent] }, [], today);
+  assert.equal(result.action.kind, "study");
+  assert.equal(result.plan.recommendation?.goalId, urgent.id);
+  assert.equal(result.plan.recommendation?.priority, "urgent");
+  const preview = planPortableMission(result.state, { goalId: urgent.id, dateKey: today, createdAt: now, intent: "recommended" });
+  assert.equal(preview?.topicId, result.plan.recommendation?.topicId);
+  const onBreak: LockInLearningSnapshot = { ...snapshot, focus: { ...snapshot.focus, sessions: [
+    { id: "break", phase: "break", status: "active", creditedSec: 0 },
+  ] } };
+  const paused = inspectLockInStudyDay(onBreak, { ...learning, goals: [overdue, urgent] }, [], today);
+  assert.deepEqual(paused.action, { kind: "resume-focus", sessionId: "break" });
+  assert.equal(paused.plan.recommendation?.goalId, urgent.id);
+});
+test("confirmed overdue task dates are recognized without inventing deadlines from titles", () => {
+  const sourceReference = { fileId: "syllabus", fileName: "syllabus.txt", excerpt: "Complete Assignment 2" };
+  const task: LearningGoal = { ...goal, id: "task", courseContextReviewed: true,
+    courseDetails: [{ id: "course-detail:syllabus:1:task", kind: "task", title: "Assignment 2",
+      date: "2026-11-30", confirmed: true, sourceReference }],
+    learningTopics: [{ ...goal.learningTopics[0], title: "Assignment 2", sourceReferences: [sourceReference] }],
+  };
+  const snapshot = { ...host, focus: { ...host.focus, daily: { [today]: 3600 } }, cards: [{ id: "memory", column: "today" as const, isReview: true }] };
+  const result = inspectLockInStudyDay(snapshot, { ...learning, goals: [task] }, [], today);
+  assert.equal(result.plan.recommendation?.priority, "urgent");
+  assert.match(result.plan.recommendation?.reasons.join(" ") ?? "", /overdue/);
+  assert.equal(result.action.kind, "study");
+  const ordinary = { ...goal, learningTopics: [{ ...goal.learningTopics[0], title: "Exam tomorrow" }] };
+  const other = inspectLockInStudyDay(snapshot, { ...learning, goals: [ordinary] }, [], today);
+  assert.equal(other.plan.recommendation, null);
+  assert.equal(other.action.kind, "review-memory");
+});

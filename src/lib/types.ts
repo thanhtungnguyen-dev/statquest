@@ -277,6 +277,8 @@ export type LearningPlanningState = Pick<StatQuestState,
 > & {
   focusSessions?: FocusSession[];
   studyCalendar?: StudyCalendar;
+  /** Host workspace prioritizes confirmed urgent work ahead of routine score ranking. */
+  prioritizeUrgentWork?: boolean;
   /** When supplied (even []), this is authoritative instead of focusSessions. */
   creditedFocus?: readonly CreditedStudyFocus[];
   /** Optional host-wide daily target, independently authoritative; never sum with attributed credits. */

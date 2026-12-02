@@ -33,3 +33,6 @@ Added a synthetic coursework scenario audit and repeatable planning benchmark (1
 
 
 Verified 058c63c: 244/244 tests, 124/124 for each timezone, zero audit findings, build/lint/types passed ([CI](https://github.com/thanhtungnguyen-dev/statquest/actions/runs/46818866875)). Synthetic Node 22 benchmark: 81.56 ms median, 212.96 ms p95, 15 samples, 12 goals/240 topics/10,000 missions. Six generated 60-minute routines inspected in the CI log. Added genuinely smaller 15–45-minute activity routines and a read-only LockIn daily action selector. Recheck latest revision before acceptance. User validation and real host runtime remain separate from synthetic tests.
+
+
+Verified revision 3ef7b33: 247/247 unit/regression tests, 124/124 per timezone, zero dependency findings, CI and browser audit passed. Benchmark median 97.53 ms, p95 268.70 ms (15 samples). Latest revision adds explicit host priority bands for confirmed urgent work and required tasks; confirmed overdue task dates are recognized, while names such as 'Exam tomorrow' are not treated as dates. Existing active timer/break remains first. Medium routines now use distinct preparation steps. Final gate requires latest revision verification and documented user-acceptance limitations.

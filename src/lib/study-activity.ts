@@ -138,6 +138,14 @@ export function shortStudyActivity(activity: StudyActivity, workload: "easy" | "
   };
   if (workload === "easy") return compact[activity];
   // A medium block keeps three visible actions and one smaller deliverable.
-  const full = ROUTINES[activity].steps;
-  return [full[0], compact[activity][0], compact[activity][1]].map(item => ({ ...item }));
+  const preparation: Record<StudyActivity, { title: string; instruction: string }> = {
+    preview: step("Recall previous material", "Recall the prerequisite ideas before opening the upcoming lecture."),
+    lecture: step("Choose the section", "Find a small section that addresses your current gap."),
+    tutorial: step("Review the relevant method", "Check the definition or rule needed for the chosen problem."),
+    exam: step("Identify a weak area", "Choose one important topic from your actual exam material."),
+    assignment: step("Identify unfinished work", "Check the actual assignment instructions and choose a part."),
+    project: step("Define the expected result", "State what the small change should accomplish."),
+    memorization: step("Choose a small set", "Select a few items that need retrieval practice."),
+  };
+  return [preparation[activity], ...compact[activity]].map(item => ({ ...item }));
 }

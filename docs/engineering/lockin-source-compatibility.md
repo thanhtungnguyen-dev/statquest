@@ -28,3 +28,6 @@ Configured calendar alignment: the adapter passes the exact Auto/fixed-offset po
 
 
 Daily action view: `inspectLockInStudyDay` recommends resuming an existing timer, linked Plan card, active mission or ongoing task before suggesting new work. Top ready/review tasks, topic reviews and Memory workload can remain visible after the global goal. Ordinary ready tasks are optional once the budget is met; backlog alone does not prevent rest. This is an initial ordering policy, not inferred deadlines; it never mutates host data. A host can expose all alternatives alongside the recommended action.
+
+
+Priority conflict policy: preserve an active/paused timer or break offer first. Outside that context, eligible confirmed urgent learning work (goal/assessment within two days or confirmed task overdue/within two days) takes priority over routine board work and Memory. A nonurgent confirmed requirement remains ahead of routine new work, after ongoing work and explicitly top-priority ready cards. Ranking and composition use the same priority bands; no deadline is parsed from a title. Existing five-active-mission limit and same-day anti-duplication remain in place, so blocked work needs an explicit user resolution rather than forced creation. The host must show alternatives and preserve breaks.

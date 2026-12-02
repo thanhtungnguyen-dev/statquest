@@ -144,7 +144,7 @@ export function readLockInLearningContext(
   const memory = { reviewCardsInToday, dueInReviewColumns, reviewedToday,
     returnable: Math.min(room, dueInReviewColumns), deferred: Math.max(0, dueInReviewColumns - room) };
 
-  const state: PortableLearningState = { ...learning, creditedFocus, workspaceFocusBudget, studyCalendar: { ...host.settings.tz } };
+  const state: PortableLearningState = { ...learning, creditedFocus, workspaceFocusBudget, studyCalendar: { ...host.settings.tz }, prioritizeUrgentWork: true };
   return { state, openPlanItems, memory, diagnostics: {
     undatedCreditedSessions, inconsistentDays,
     conflictingSessionIds: [...conflictingSessions].sort(),
@@ -183,8 +183,8 @@ export function inspectLockInStudyDay(
   const context = readLockInLearningContext(host, learning, links, today);
   const plan = inspectLearningPlan(context.state, today);
   const activeIds = new Set(plan.activeMissionIds);
-  const activeSession = host.focus.sessions.find(session => session.phase === "focus" &&
-    (session.status === "active" || session.status === "paused"));
+  const activeSession = host.focus.sessions.find(session => session.status === "active" ||
+    session.status === "paused" || session.status === "break-offer");
   const linkedActive = context.openPlanItems.find(item => item.missionId !== null && activeIds.has(item.missionId));
   const inProgress = context.openPlanItems.find(item => item.status === "in_progress");
   const top = context.openPlanItems.find(item => item.priority === "top" &&
@@ -195,15 +195,19 @@ export function inspectLockInStudyDay(
   const reviewCount = context.memory.reviewCardsInToday + context.memory.returnable;
   const action =
     activeSession ? { kind: "resume-focus" as const, sessionId: activeSession.id } :
+    plan.recommendation?.priority === "urgent" ? { kind: "study" as const, target: plan.recommendation } :
     linkedActive ? { kind: "resume-plan" as const, planItemId: linkedActive.id } :
     plan.activeMissionIds.length ? { kind: "resume-mission" as const, missionId: plan.activeMissionIds[0] } :
     inProgress ? { kind: "resume-plan" as const, planItemId: inProgress.id } :
     top ? { kind: "open-plan" as const, planItemId: top.id } :
+    plan.recommendation?.priority === "required" ? { kind: "study" as const, target: plan.recommendation } :
     plan.recommendation?.kind === "review" ? { kind: "study" as const, target: plan.recommendation } :
     reviewCount > 0 ? { kind: "review-memory" as const, count: reviewCount } :
     !budgetMet && ready ? { kind: "open-plan" as const, planItemId: ready.id } :
     plan.recommendation ? { kind: "study" as const, target: plan.recommendation } :
     plan.nextAction === "resolve" ? { kind: "resolve" as const } :
     { kind: "rest" as const };
+  // Do not silently interrupt the current timer, including a break or break offer.
+  // The host can show the pending recommendation beside the active session.
   return { ...context, plan, action };
 }

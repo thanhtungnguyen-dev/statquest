@@ -1268,3 +1268,20 @@ test("finishing routine work without a timer is enough for the daily recommendat
   assert.equal(generated.topicId, recommendation?.topicId);
   assert.equal(generated.kind, recommendation?.kind);
 });
+
+
+test("feedback changes actual practice steps without changing budget or topic identity", () => {
+  const g = goal({ minutesPerDay: 60 });
+  const selected = g.learningTopics[0];
+  const target = targetFor(g, selected, "practice");
+  const regular = generateDailyMission(g, "standard", "2026-08-24", undefined, true, { target });
+  const recovered = generateDailyMission(g, "standard", "2026-08-24", undefined, true, {
+    target, recentFeedback: { difficulty: "difficult", confidence: 2, reasons: ["mistakes"],
+      submittedAt: "2026-08-23T12:00:00.000Z" },
+  });
+  assert.equal(recovered.steps[0].title, "Review previous mistakes");
+  assert.notDeepEqual(regular.steps.map(step => step.title), recovered.steps.map(step => step.title));
+  assert.equal(recovered.topicId, regular.topicId);
+  assert.equal(recovered.xp, regular.xp);
+  assert.equal(recovered.steps.reduce((sum, step) => sum + step.minutes, 0), 60);
+});

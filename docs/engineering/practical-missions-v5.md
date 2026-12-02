@@ -11,3 +11,6 @@ Checklist customization: new flexible missions can add, edit, remove and reorder
 
 
 Outcome-based daily stopping: routine automatic recommendations stop for a goal after one completed mission, including completion without any timer. Due reviews, urgent assessments and confirmed tasks remain eligible. Explicit extra practice stays available. Automatic recommendation and mission generation now share candidate eligibility before using manual fallbacks. This is an initial default policy, not a claim that one mission proves mastery.
+
+
+Recovery composition: flexible practice/review missions now change the actual checklist based on forgotten concepts, time pressure, hints, mistakes or difficulty. Exact required tasks are excluded. Review retains a closed-book opening and final retrieval. Existing budgets, XP, and mastery algorithms are unchanged. Dependency remediation: locked cross-spawn to 7.1.0 (GHSA-ghv9-86vm-4v8m), with matching SHA-512 registry artifact integrity from Microsoft Playwright and NVIDIA NemoClaw and dependency metadata from upstream v7.1.0. The CI security gates remain unchanged. Verification required on new commit.

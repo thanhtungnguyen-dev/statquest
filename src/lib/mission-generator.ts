@@ -25,6 +25,7 @@ import {
 } from "./adaptive-learning.ts";
 import { missionKindForTopic } from "./learning-map.ts";
 import { referencePlanningIssue } from "./study-records.ts";
+import { practicalRecovery } from "./practical-recovery.ts";
 
 export type LearnerContext = Pick<
   LocalProfile,
@@ -1326,9 +1327,18 @@ export function generateDailyMission(
     grounded !== null,
   );
   const kindContent = contentForMissionKind(baseContent, kind, topic, domain);
+  // Only flexible study missions may be reshaped. Exact source tasks must remain intact.
+  const focusedRecovery = !kindContent.explicitRequirement
+    ? practicalRecovery(kind, buildContext.recentFeedback, topic?.title ?? goal.subject)
+    : null;
   const content = {
     ...kindContent,
-    steps: workloadSteps(kindContent.steps, timePlan.workload, kind),
+    ...(focusedRecovery ? {
+      objective: `Study ${topic?.title ?? goal.subject}. ${focusedRecovery.objective}`,
+      evidenceRequirements: ["Optional: note useful corrections or remaining questions."],
+      completionCriteria: ["Complete the planned work.", "Check the result and identify remaining gaps."],
+    } : {}),
+    steps: workloadSteps(focusedRecovery?.steps ?? kindContent.steps, timePlan.workload, kind),
   };
   const minutes = allocateMinutes(goal.minutesPerDay, content.steps.length, kind);
   const recovery = kind === "review" && buildContext.recentFeedback &&
@@ -1338,7 +1348,9 @@ export function generateDailyMission(
   const checkpoints = goal.minutesPerDay >= 90
     ? "Split long execution into manageable focus blocks; finish each with a tangible intermediate result and a quick check."
     : "";
-  const firstGuidance = [recovery || scaffolding, learnerGuidance, strategy, checkpoints].filter(Boolean);
+  // The recovery checklist already embodies the feedback. Do not repeat it or
+  // attach incompatible beginner/advanced guidance to the same first action.
+  const firstGuidance = focusedRecovery ? [] : [recovery || scaffolding, learnerGuidance, strategy, checkpoints].filter(Boolean);
   const missionId = buildContext.id ?? `${goal.id}:${dateKey}:1`;
 
   return {
@@ -1360,7 +1372,7 @@ export function generateDailyMission(
       ...step,
       instruction:
         index === 0
-          ? [step.instruction, ...(kind === "review" && recovery ? [scaffolding] : []), ...firstGuidance]
+          ? [step.instruction, ...(kind === "review" && recovery && !focusedRecovery ? [scaffolding] : []), ...firstGuidance]
               .filter(Boolean)
               .join(" ")
           : step.instruction,

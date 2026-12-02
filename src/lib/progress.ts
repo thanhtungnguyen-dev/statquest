@@ -5,7 +5,7 @@ import type {
   StatQuestState,
   StreakState,
   StudyCalendar,
-} from "@/lib/types";
+} from "./types.ts";
 import { applyFeedbackToGoal } from "./learning-map.ts";
 import { isCalendarDate } from "./study-records.ts";
 

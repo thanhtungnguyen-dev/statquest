@@ -34,6 +34,9 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
+      - name: Type check standalone learning engine
+        run: npx --no-install tsc -p tsconfig.learning-engine.json
+
       - name: Lint
         run: npm run lint
 
@@ -42,8 +45,8 @@ jobs:
 
       - name: Regression tests in learner time zones
         run: |
-          TZ=America/Edmonton node --no-warnings --experimental-strip-types --test tests/adaptive-learning.test.ts tests/progress.test.ts tests/focus-sessions.test.ts tests/storage.test.ts tests/study-calendar.test.ts tests/lockin-context.test.ts tests/portable-learning.test.ts
-          TZ=Asia/Ho_Chi_Minh node --no-warnings --experimental-strip-types --test tests/adaptive-learning.test.ts tests/progress.test.ts tests/focus-sessions.test.ts tests/storage.test.ts tests/study-calendar.test.ts tests/lockin-context.test.ts tests/portable-learning.test.ts
+          TZ=America/Edmonton node --no-warnings --experimental-strip-types --test tests/adaptive-learning.test.ts tests/progress.test.ts tests/focus-sessions.test.ts tests/storage.test.ts tests/study-calendar.test.ts tests/lockin-context.test.ts tests/portable-learning.test.ts tests/lockin-study-day.test.ts tests/study-personalization.test.ts
+          TZ=Asia/Ho_Chi_Minh node --no-warnings --experimental-strip-types --test tests/adaptive-learning.test.ts tests/progress.test.ts tests/focus-sessions.test.ts tests/storage.test.ts tests/study-calendar.test.ts tests/lockin-context.test.ts tests/portable-learning.test.ts tests/lockin-study-day.test.ts tests/study-personalization.test.ts
 
       - name: Build application
         run: npm run build

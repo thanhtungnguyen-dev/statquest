@@ -42,3 +42,6 @@ Verified b432797: 249/249 tests, both 124/124 timezone suites, 0 dependency find
 
 
 Verified revision 9f05a6e: [CI](https://github.com/thanhtungnguyen-dev/statquest/actions/runs/46821060435) and [browser audit](https://github.com/thanhtungnguyen-dev/statquest/actions/runs/46821062460) passed, 252/252 tests, 127/127 in each timezone, no dependency findings; Node 22 benchmark 112.84 ms median / 285.15 ms p95. Manual source audit identified a stale Plan-card recommendation after explicit deferral/replacement; added read-only reconciliation and three regression tests. Latest revision still requires separate verification.
+
+
+Verified revision 6a59f11: [CI](https://github.com/thanhtungnguyen-dev/statquest/actions/runs/46821768628) and [browser audit](https://github.com/thanhtungnguyen-dev/statquest/actions/runs/46821768905) passed; 255/255 automated tests, 127/127 for both learner timezones, zero dependency findings; benchmark 88.25 ms median / 251.21 ms p95. PR mergeability reported clean; no merge performed. This is the last verified behavioral checkpoint before portability-only type import and CI changes. See [handoff](v5-final-engine-handoff.md) for scope, evidence and limitations. A standalone no-DOM typecheck and expanded timezone gate have been added; do not claim their result before CI completes.

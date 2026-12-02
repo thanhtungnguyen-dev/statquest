@@ -15,7 +15,7 @@ import type {
   StatQuestState,
   LearningPlanningState,
   WeeklyReview,
-} from "@/lib/types";
+} from "./types.ts";
 import { effectiveMood } from "./progress.ts";
 import {
   cognitiveDifficultyForTarget,

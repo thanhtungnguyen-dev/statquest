@@ -4,7 +4,8 @@ import type {
   MissionFeedback,
   StatQuestState,
   StreakState,
-} from "@/lib/types";
+  StudyCalendar,
+} from "./types.ts";
 import { applyFeedbackToGoal } from "./learning-map.ts";
 import { isCalendarDate } from "./study-records.ts";
 
@@ -183,7 +184,11 @@ export function completeMission(
     }
   }
 
-  validateEvidenceContent(mission, evidence.reflection);
+  if (mission.evidencePolicy !== "optional") {
+    validateEvidenceContent(mission, evidence.reflection);
+  } else if (evidence.reflection.length > 10_000) {
+    throw new Error("Optional notes must be at most 10,000 characters.");
+  }
 
   return {
     mission: {
@@ -316,11 +321,12 @@ export function completeMissionInState(
   };
 }
 
-export function applyMissionFeedbackInState(
-  state: StatQuestState,
+export function applyMissionFeedbackInState<T extends Pick<StatQuestState, "goals" | "missions">>(
+  state: T,
   missionId: string,
   feedback: MissionFeedback,
-): StatQuestState {
+  calendar?: StudyCalendar,
+): T {
   const mission = state.missions.find((candidate) => candidate.id === missionId);
   if (
     !mission ||
@@ -344,7 +350,7 @@ export function applyMissionFeedbackInState(
     goals: goal
       ? state.goals.map((candidate) =>
           candidate.id === goal.id
-            ? applyFeedbackToGoal(goal, mission, feedback)
+            ? applyFeedbackToGoal(goal, mission, feedback, calendar)
             : candidate,
         )
       : state.goals,

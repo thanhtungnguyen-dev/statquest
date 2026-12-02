@@ -20,6 +20,7 @@ import {
 import {
   applyFeedbackToGoal,
   classifyLearningOutcome,
+  quickMissionFeedback,
   missionKindForTopic,
   normalizeLearningTopics,
   syncLearningTopics,
@@ -1211,5 +1212,115 @@ test("ranking is deterministic and does not mutate the input state across varied
       assert.equal(mission.steps.reduce((total, step) => total + step.minutes, 0), first.estimatedMinutes);
       assert.equal(JSON.stringify(state), original);
     }
+  }
+});
+
+
+test("quick feedback preserves the four established outcome classifications", () => {
+  for (const quality of ["weak", "assisted", "success", "strong-success"] as const) {
+    assert.equal(classifyLearningOutcome(quickMissionFeedback(quality, "2026-08-24T12:00:00.000Z")), quality);
+  }
+});
+
+test("a spent daily budget stops routine suggestions but preserves due review and manual practice", () => {
+  const learningGoal = goal({ minutesPerDay: 60 });
+  const end = new Date(2026, 7, 24, 12).toISOString();
+  const focus = {
+    id: "focus-budget", goalId: learningGoal.id, missionId: null, stepId: null,
+    focusMinutes: 60, breakMinutes: 5, phase: "focus" as const, status: "completed" as const,
+    startedAt: new Date(2026, 7, 24, 11).toISOString(), endsAt: end,
+    completedAt: end, rewardEligible: false, xpAwarded: false,
+  };
+  const state = { ...EMPTY_STATE, goals: [learningGoal], focusSessions: [focus] };
+  assert.equal(recommendNextTarget(state, "2026-08-24"), null);
+  assert.ok(selectNextTargetForGoal(state, learningGoal.id, "2026-08-24"));
+  const dueGoal = { ...learningGoal, learningTopics: [topic("logic", "comfortable", { nextReviewDate: "2026-08-24" })] };
+  assert.equal(recommendNextTarget({ ...state, goals: [dueGoal] }, "2026-08-24")?.kind, "review");
+  const urgentGoal = { ...learningGoal, deadline: "2026-08-25" };
+  assert.ok(recommendNextTarget({ ...state, goals: [urgentGoal] }, "2026-08-24"));
+});
+
+test("explicit activity labels generate practical routines without invented deadlines", () => {
+  for (const [title, expected] of [["Tutorial 12", /Attempt the tutorial questions/], ["Final exam", /Practice without notes/], ["Lecture 8", /Work through examples/]] as const) {
+    const selected = topic("activity", "unseen", { title });
+    const g = goal({ minutesPerDay: 60, learningTopics: [selected] });
+    const mission = generateDailyMission(g, "standard", "2026-08-24", undefined, true, { target: targetFor(g, selected, "learn") });
+    assert.match(mission.steps.map(step => step.title).join(" "), expected);
+    assert.equal(mission.topicId, selected.id);
+    assert.doesNotMatch(JSON.stringify(mission.steps), /tomorrow|due tomorrow|exam in [0-9]+ days/i);
+  }
+});
+
+
+test("finishing routine work without a timer is enough for the daily recommendation", () => {
+  const g = goal({ learningTopics: [topic("logic", "learning"), topic("proofs", "unseen")] });
+  const mission = { ...generatedMission(g), status: "completed" as const,
+    completedAt: new Date(2026, 7, 24, 12).toISOString() };
+  const state = { ...EMPTY_STATE, goals: [g], missions: [mission] };
+  assert.equal(recommendNextTarget(state, "2026-08-24"), null);
+  assert.equal(selectNextTargetForGoal(state, g.id, "2026-08-24")?.topicId, "proofs");
+  assert.ok(recommendNextTarget(state, "2026-08-25"));
+  const due = { ...g, learningTopics: [g.learningTopics[0], topic("proofs", "comfortable", { nextReviewDate: "2026-08-24" })] };
+  const dueState = { ...state, goals: [due] };
+  const recommendation = recommendNextTarget(dueState, "2026-08-24");
+  assert.equal(recommendation?.kind, "review");
+  const generated = generateMissionForGoal(dueState, g.id, "2026-08-24").missions[0];
+  assert.equal(generated.topicId, recommendation?.topicId);
+  assert.equal(generated.kind, recommendation?.kind);
+});
+
+
+test("feedback changes actual practice steps without changing budget or topic identity", () => {
+  const g = goal({ minutesPerDay: 60 });
+  const selected = g.learningTopics[0];
+  const target = targetFor(g, selected, "practice");
+  const regular = generateDailyMission(g, "standard", "2026-08-24", undefined, true, { target });
+  const recovered = generateDailyMission(g, "standard", "2026-08-24", undefined, true, {
+    target, recentFeedback: { difficulty: "difficult", confidence: 2, reasons: ["mistakes"],
+      submittedAt: "2026-08-23T12:00:00.000Z" },
+  });
+  assert.equal(recovered.steps[0].title, "Review previous mistakes");
+  assert.notDeepEqual(regular.steps.map(step => step.title), recovered.steps.map(step => step.title));
+  assert.equal(recovered.topicId, regular.topicId);
+  assert.equal(recovered.xp, regular.xp);
+  assert.equal(recovered.steps.reduce((sum, step) => sum + step.minutes, 0), 60);
+});
+
+
+test("recurring obstacles shape a new mission while explicit challenge overrides recovery", () => {
+  const g = goal({ minutesPerDay: 60, learningTopics: [topic("logic", "weak")] });
+  const prior = ["2026-08-17", "2026-08-19", "2026-08-20"].map((date, index) => {
+    const completedAt = new Date(date + "T12:00:00").toISOString();
+    return { ...generatedMission(g, g.learningTopics[0], date), status: "completed" as const, completedAt,
+      feedback: { difficulty: "difficult" as const, confidence: 2 as const,
+        reasons: index < 2 ? ["mistakes" as const] : [], submittedAt: completedAt } };
+  });
+  const state = { ...EMPTY_STATE, goals: [g], missions: prior };
+  const nextState = generateMissionForGoal(state, g.id, "2026-08-24");
+  const next = nextState.missions[0];
+  assert.equal(next.steps[0].title, "Review previous mistakes");
+  assert.match(next.recommendationReasons.join(" "), /2 recent study days/);
+  const adjusted = replaceActiveMissionInState(nextState, next.id, "2026-08-24", "more-challenge").missions[0];
+  assert.notEqual(adjusted.steps[0].title, "Review previous mistakes");
+  assert.equal(adjusted.rewardOpportunityId, next.rewardOpportunityId);
+});
+
+
+test("preview, assignment, project and memorization labels compose practical missions", () => {
+  for (const [title, expected] of [
+    ["Preview Lecture 12", "Prepare questions"],
+    ["Assignment 2", "Check against requirements"],
+    ["Build a project", "Test your work"],
+    ["English vocabulary", "Test yourself"],
+  ] as const) {
+    const selected = topic("activity", "unseen", { title });
+    const g = goal({ minutesPerDay: 60, learningTopics: [selected] });
+    const mission = generateDailyMission(g, "standard", "2026-08-24", undefined, true, {
+      target: targetFor(g, selected, "learn"),
+    });
+    assert.ok(mission.steps.some(step => step.title === expected));
+    assert.equal(mission.topicId, selected.id);
+    assert.equal(mission.evidencePolicy, "optional");
+    assert.equal(mission.steps.reduce((sum, step) => sum + step.minutes, 0), 60);
   }
 });

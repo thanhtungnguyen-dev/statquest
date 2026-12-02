@@ -26,6 +26,8 @@ import { QuestBoard } from "@/components/game/quest-board";
 import { playerClassDetails } from "@/components/game/rpg-character-setup";
 import { FocusRoom } from "@/components/focus/focus-room";
 import { FocusTopbar } from "@/components/focus/focus-topbar";
+import { MissionChecklistEditor } from "@/components/focus/mission-checklist-editor";
+import { editMissionChecklist } from "@/lib/mission-checklist";
 import {
   generateMissionForGoal,
   getLocalDateKey,
@@ -126,7 +128,7 @@ import {
 } from "@/lib/progression-visuals";
 import { weeklyStudyAnalytics } from "@/lib/study-analytics";
 import { recommendNextTarget } from "@/lib/adaptive-learning";
-import { goalCompletionSummary } from "@/lib/learning-map";
+import { goalCompletionSummary, quickMissionFeedback } from "@/lib/learning-map";
 import { deriveEntryExperience } from "@/lib/entry-experience";
 
 type FocusProfileDraft = {
@@ -1611,6 +1613,13 @@ export default function Home() {
     setMissionError("");
   }
 
+  function submitQuickFeedback(quality: Parameters<typeof quickMissionFeedback>[0]) {
+    if (!pendingFeedbackMission) return;
+    const feedback = quickMissionFeedback(quality, new Date().toISOString());
+    setAppState(current => applyMissionFeedbackInState(current, pendingFeedbackMission.id, feedback));
+    setFeedbackDraft({ difficulty: "about-right", confidence: 3, reasons: [] });
+  }
+
   function submitMissionFeedback(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!pendingFeedbackMission) return;
@@ -2169,7 +2178,7 @@ export default function Home() {
                 <>
                   <p className="eyebrow">FOCUS IS READY</p>
                   <h2>What would you like to work on next?</h2>
-                  <p>You&apos;re caught up. Choose a goal to continue.</p>
+                  <p>You&apos;re caught up with recommended work. Take a break or choose a goal for extra practice.</p>
                   <button className="primary-button entry-primary-action" type="button" onClick={() => continueLocalSession("focus")}>
                     Open Focus
                   </button>
@@ -3000,9 +3009,12 @@ export default function Home() {
                   <small>Adjustments replace this mission but preserve its one reward opportunity.</small>
                 </details>
 
+                <MissionChecklistEditor key={selectedMission.id} state={appState} mission={selectedMission}
+                  onAction={action => setAppState(current => editMissionChecklist(current, selectedMission.id, action))} />
+
                 <div className="mission-support-grid">
                   <div className="evidence-box">
-                    <h4>Evidence required</h4>
+                    <h4>{selectedMission.evidencePolicy === "optional" ? "Optional study notes" : "Evidence required"}</h4>
                     <ul>
                       {selectedMission.evidenceRequirements.map((requirement) => (
                         <li key={requirement}>{requirement}</li>
@@ -3021,17 +3033,18 @@ export default function Home() {
 
                 <form className="evidence-form compact-evidence-form" onSubmit={submitEvidence}>
                   <label>
-                    What did you do and verify?
+                    {selectedMission.evidencePolicy === "optional" ? "Notes (optional)" : "What did you do and verify?"}
                      <textarea
                        rows={3}
                        value={selectedEvidenceDraft.reflection}
                        onChange={(event) =>
                          updateEvidenceDraft(selectedMission.id, "reflection", event.target.value)
                        }
-                       placeholder="In a few sentences, name the topic, work completed, corrections, and checked result."
+                       placeholder={selectedMission.evidencePolicy === "optional" ? "Anything worth remembering?" : "In a few sentences, name the topic, work completed, corrections, and checked result."}
+                       maxLength={10000}
                      />
                      <span className="field-hint">
-                       Keep it concrete and relevant. {selectedEvidenceDraft.reflection.trim().length} / 80 characters minimum.
+                       {selectedMission.evidencePolicy === "optional" ? "Leave blank if you have nothing to add." : `Keep it concrete and relevant. ${selectedEvidenceDraft.reflection.trim().length} / 80 characters minimum.`}
                      </span>
                    </label>
                   <label>
@@ -3049,15 +3062,15 @@ export default function Home() {
                      <li className={selectedMission.steps.every((step) => step.completed) ? "ready" : ""}>
                        All steps complete
                      </li>
-                     <li className={selectedEvidenceDraft.reflection.trim().length >= 80 ? "ready" : ""}>
-                       80+ characters
-                     </li>
-                     <li>Concrete, relevant work and result details</li>
+                     {selectedMission.evidencePolicy !== "optional" && <>
+                       <li className={selectedEvidenceDraft.reflection.trim().length >= 80 ? "ready" : ""}>80+ characters</li>
+                       <li>Concrete, relevant work and result details</li>
+                     </>}
                    </ul>
                    {evidenceError && <p className="form-error" role="alert">{evidenceError}</p>}
                    <div className="button-row compact-actions">
                      <button className="primary-button" type="submit">
-                       {selectedMission.rewardEligible
+                       {selectedMission.evidencePolicy === "optional" ? "Complete mission" : selectedMission.rewardEligible
                          ? "Check evidence and claim XP"
                          : "Check evidence and complete practice"}
                      </button>
@@ -3136,8 +3149,18 @@ export default function Home() {
                <div>
                  <span>COMPLETION FEEDBACK</span>
                  <strong>{pendingFeedbackMission.subject}</strong>
-                 <small>This updates mastery and review timing. It awards no XP.</small>
+                 <small>This updates your estimated mastery and review timing using your own feedback. It awards no XP.</small>
                </div>
+               <div className="button-row compact-actions" role="group" aria-label="How well did you understand the material?">
+                 {([
+                   ["weak", "Not yet"], ["assisted", "Partly understood"],
+                   ["success", "Understood"], ["strong-success", "Can apply independently"],
+                 ] as const).map(([quality, label]) => (
+                   <button key={quality} type="button" className="secondary-button" onClick={() => submitQuickFeedback(quality)}>{label}</button>
+                 ))}
+               </div>
+               <details>
+                 <summary>Detailed feedback (optional)</summary>
                <label>
                  Difficulty
                  <select
@@ -3195,6 +3218,7 @@ export default function Home() {
                  ))}
                </fieldset>
                <button className="primary-button" type="submit">Update learning map</button>
+               </details>
              </form>
            )}
 

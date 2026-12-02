@@ -109,6 +109,8 @@ export interface LearningTopic {
   status: TopicMasteryStatus;
   mastery: number;
   lastStudiedAt: string | null;
+  /** Stable event day for portable hosts. */
+  lastStudiedDay?: string;
   nextReviewDate: string | null;
   /** Last scheduled interval, preserved during early retrieval. Optional for legacy profiles. */
   reviewAnchorDays?: number;
@@ -166,6 +168,7 @@ export interface MissionFeedback {
   confidence: 1 | 2 | 3 | 4 | 5;
   reasons: MissionFeedbackReason[];
   submittedAt: string;
+  submittedDay?: string;
 }
 
 export interface DailyMission {
@@ -183,6 +186,8 @@ export interface DailyMission {
   xp: number;
   rewardEligible: boolean;
   steps: MissionStep[];
+  /** New flexible missions permit checklist-only completion; legacy records remain strict. */
+  evidencePolicy?: "required" | "optional";
   evidenceRequirements: string[];
   completionCriteria: string[];
   sourceReferences: MissionSourceReference[];
@@ -198,6 +203,9 @@ export interface DailyMission {
   carryoverDecision: MissionCarryoverDecision | null;
   createdAt: string;
   completedAt: string | null;
+  completedDay?: string;
+  /** Explicit portable deferral day; never counts as completed learning. */
+  deferredDay?: string;
 }
 
 export interface StreakState {
@@ -253,3 +261,28 @@ export interface StatQuestState {
   focusSessions: FocusSession[];
   weeklyReviews: WeeklyReview[];
 }
+
+
+/** Host-owned, already credited Focus time. Never starts or completes a timer. */
+export interface CreditedStudyFocus {
+  id: string;
+  goalId: string;
+  localDate: string;
+  creditedSeconds: number;
+}
+
+export type StudyCalendar = { mode: "auto" } | { mode: "offset"; minutes: number };
+
+/** Planning is independent of a profile, renderer, reward system and persistence. */
+export type LearningPlanningState = Pick<StatQuestState,
+  "goals" | "missions" | "mood" | "moodDate" | "weeklyReviews"
+> & {
+  focusSessions?: FocusSession[];
+  studyCalendar?: StudyCalendar;
+  /** Host workspace prioritizes confirmed urgent work ahead of routine score ranking. */
+  prioritizeUrgentWork?: boolean;
+  /** When supplied (even []), this is authoritative instead of focusSessions. */
+  creditedFocus?: readonly CreditedStudyFocus[];
+  /** Optional host-wide daily target, independently authoritative; never sum with attributed credits. */
+  workspaceFocusBudget?: { localDate: string; targetSeconds: number; creditedSeconds: number };
+};

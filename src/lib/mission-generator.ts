@@ -13,8 +13,9 @@ import type {
   MissionSourceReference,
   MissionWorkload,
   StatQuestState,
+  LearningPlanningState,
   WeeklyReview,
-} from "@/lib/types";
+} from "./types.ts";
 import { effectiveMood } from "./progress.ts";
 import {
   cognitiveDifficultyForTarget,
@@ -24,7 +25,11 @@ import {
   type AdaptiveTarget,
 } from "./adaptive-learning.ts";
 import { missionKindForTopic } from "./learning-map.ts";
-import { referencePlanningIssue } from "./study-records.ts";
+import { isCalendarDate, referencePlanningIssue } from "./study-records.ts";
+import { practicalRecovery } from "./practical-recovery.ts";
+import { identifyStudyActivity, studyActivityRoutine, shortStudyActivity, type StudyActivity } from "./study-activity.ts";
+import { analyzeStudyHistory, type StudyPersonalization } from "./study-personalization.ts";
+import { studyDateKey } from "./study-calendar.ts";
 
 export type LearnerContext = Pick<
   LocalProfile,
@@ -51,6 +56,8 @@ type MissionBuildContext = {
   excludedLearningTargetKeys?: string[];
   allowCompletedTarget?: boolean;
   recentFeedback?: MissionFeedback | null;
+  personalization?: StudyPersonalization;
+  createdAt?: string;
 };
 
 type GroundedMissionContent = Pick<
@@ -64,6 +71,7 @@ type GroundedMissionContent = Pick<
   steps: MissionTemplate["steps"];
   explicitRequirement: boolean;
   learningTargetKey: string | null;
+  activity?: StudyActivity;
 };
 
 export class MissionGenerationError extends Error {
@@ -340,12 +348,12 @@ function workloadSteps(
     const verification = steps.slice(split);
     return [
       {
-        title: "Prepare and complete one focused result",
-        instruction: work.map((step) => step.instruction).join(" Then ") + " Keep the scope to one finished result.",
+        title: kind === "review" ? "Recall and practice" : "Study and practice",
+        instruction: work.map((step) => step.instruction).join(" "),
       },
       {
         title: "Quick correction and check",
-        instruction: verification.map((step) => step.instruction).join(" Then "),
+        instruction: verification.map((step) => step.instruction).join(" "),
       },
     ];
   }
@@ -355,7 +363,7 @@ function workloadSteps(
       steps[0],
       {
         title: steps[1].title,
-        instruction: `${steps[1].instruction} Then ${steps[2].instruction}`,
+        instruction: `${steps[1].instruction} ${steps[2].instruction}`,
       },
       steps[steps.length - 1],
     ];
@@ -944,13 +952,18 @@ function contentForMissionKind(
   kind: MissionKind,
   topic: LearningTopic | undefined,
   domain: MissionDomain,
+  subject: string,
 ): GroundedMissionContent {
-  const topicTitle = topic?.title ?? "the selected topic";
+  const topicTitle = topic?.title ?? "the current subject";
   const foundation = content.explicitRequirement
-    ? content.objective
-    : (content.steps[0]?.instruction ?? content.objective);
-  const supportedWork = content.steps[1]?.instruction ?? foundation;
-  const checking = content.steps.at(-1)?.instruction ?? supportedWork;
+    ? "Read the stated requirement."
+    : topic ? `Stay on ${topicTitle}.` : "Use your current study material.";
+  const supportedWork = content.explicitRequirement
+    ? content.steps[1]?.instruction ?? content.objective
+    : "";
+  const checking = content.explicitRequirement
+    ? content.steps.at(-1)?.instruction ?? ""
+    : "";
   const language = {
     programming: {
       learnLead: `Build an accurate mental model of how ${topicTitle} behaves.`,
@@ -1102,7 +1115,7 @@ function contentForMissionKind(
       steps: [
         {
           title: "Define and retrieve the main idea",
-          instruction: `${foundation} State the main idea in your own words before checking it.`,
+          instruction: `${foundation} Read the key ideas and explain them in your own words.`,
         },
         {
           title: language.learnExampleTitle,
@@ -1184,32 +1197,38 @@ function contentForMissionKind(
       ],
     },
   };
+  // Use only explicit labels and keep required coursework unchanged.
+  const activityLabel = topic?.title ?? subject;
+  const context = identifyStudyActivity(activityLabel);
   const approach = approaches[kind];
+  const contextual = !content.explicitRequirement && context &&
+    (kind === "learn" || kind === "practice" || (kind === "apply" && context === "project"))
+    ? studyActivityRoutine(context, activityLabel) : null;
   return {
     ...content,
-    title: content.explicitRequirement || !topic
+    activity: contextual ? context ?? undefined : undefined,
+    title: contextual?.title ?? (content.explicitRequirement || !topic
       ? content.title
-      : `${kind[0].toUpperCase()}${kind.slice(1)} ${topic.title}`,
-    objective: `${approach.lead} ${content.objective}`,
-    steps: approach.steps,
+      : `${kind[0].toUpperCase()}${kind.slice(1)} ${topic.title}`),
+    objective: contextual?.objective ?? (content.explicitRequirement || !topic ? content.objective : `Study ${topic.title}. ${approach.lead}`),
+    steps: (contextual?.steps ?? approach.steps).map((step) => ({ ...step, instruction: step.instruction.trim() })),
     // Exact assignments retain their original grading requirements.
     // Flexible missions instead ask for evidence of the selected method.
-    evidenceRequirements: content.explicitRequirement || !topic ? content.evidenceRequirements : [
+    evidenceRequirements: contextual ? ["Optional: keep a note of mistakes or unclear concepts."] : content.explicitRequirement || !topic ? content.evidenceRequirements : [
       ...({
         learn: ["One labeled worked example and a guided first attempt", "An independent explanation or result after checking"],
         practice: ["An independent attempt on the selected topic", "An error log and a fresh corrected retry"],
         review: ["A closed-book first attempt, including uncertain points", "Corrections and a second retrieval without notes"],
         apply: ["A result in a new context with a justified method", "A meaningful boundary or failure check and explanation"],
       }[kind]),
-      "A concrete work log naming the result and how it was verified",
     ],
-    completionCriteria: content.explicitRequirement || !topic ? content.completionCriteria : [
+    completionCriteria: contextual ? ["Complete the selected activities and check your work.", "Identify any remaining weak areas."] : content.explicitRequirement || !topic ? content.completionCriteria : [
       "Complete the planned steps on the selected topic.",
       kind === "review" ? "Record the first retrieval before consulting notes." :
         kind === "learn" ? "Show the guided example and explain the final result independently." :
         kind === "practice" ? "Attempt independently and demonstrate the corrected retry." :
         "Justify the approach and verify a changed constraint or edge case.",
-      "Submit the checked result and identify any unresolved gap honestly.",
+      "Note any remaining gaps if useful.",
     ],
   };
 }
@@ -1269,9 +1288,8 @@ export function generateDailyMission(
     ] : template.steps,
     evidenceRequirements: template.evidenceRequirements,
     completionCriteria: [
-      "Complete every mission step within the planned session.",
-      "Submit a concrete deliverable that matches the mission objective.",
-      "Provide relevant evidence that passes the mission-specific relevance check.",
+      "Finish the planned work at your own pace.",
+      "Check your result and correct mistakes.",
     ],
     sourceReferences: [],
     explicitRequirement: false,
@@ -1293,16 +1311,45 @@ export function generateDailyMission(
     learnerContext,
     grounded !== null,
   );
-  const kindContent = contentForMissionKind(baseContent, kind, topic, domain);
+  const kindContent = contentForMissionKind(baseContent, kind, topic, domain, goal.subject);
+  // Only flexible study missions may be reshaped. Exact source tasks must remain intact.
+  const personalization = buildContext.personalization;
+  const recentFeedback = personalization?.latestFeedback ?? buildContext.recentFeedback;
+  const recurring = personalization?.recurringObstacle;
+  const selectedFeedback = recentFeedback && recurring
+    ? { ...recentFeedback, reasons: [recurring] }
+    : recentFeedback;
+  const focusedRecovery = !kindContent.explicitRequirement
+    ? practicalRecovery(kind, selectedFeedback, topic?.title ?? goal.subject)
+    : null;
   const content = {
     ...kindContent,
-    steps: workloadSteps(kindContent.steps, timePlan.workload, kind),
+    ...(!focusedRecovery && kindContent.activity && timePlan.workload !== "hard" ? {
+      objective: `Complete one manageable part of ${topic?.title ?? goal.subject} and check it.`,
+      completionCriteria: ["Finish the selected part.", "Check the result; leave remaining work for later."],
+    } : {}),
+    ...(focusedRecovery ? {
+      objective: `Study ${topic?.title ?? goal.subject}. ${focusedRecovery.objective}`,
+      evidenceRequirements: ["Optional: note useful corrections or remaining questions."],
+      completionCriteria: ["Complete the planned work.", "Check the result and identify remaining gaps."],
+    } : {}),
+    steps: !focusedRecovery && kindContent.activity && !kindContent.explicitRequirement && timePlan.workload !== "hard"
+      ? shortStudyActivity(kindContent.activity, timePlan.workload)
+      : workloadSteps(focusedRecovery?.steps ?? kindContent.steps, timePlan.workload, kind),
   };
   const minutes = allocateMinutes(goal.minutesPerDay, content.steps.length, kind);
-  const recovery = feedbackStrategy(buildContext.recentFeedback);
+  const recovery = kind === "review" && recentFeedback &&
+    (recentFeedback.difficulty === "difficult" || recentFeedback.confidence <= 2)
+    ? "After recall, review one small worked example and retry independently."
+    : feedbackStrategy(recentFeedback);
   const checkpoints = goal.minutesPerDay >= 90
     ? "Split long execution into manageable focus blocks; finish each with a tangible intermediate result and a quick check."
     : "";
+  // The recovery checklist already embodies the feedback. Do not repeat it or
+  // attach incompatible beginner/advanced guidance to the same first action.
+  const firstGuidance = focusedRecovery ? [] : kindContent.activity
+    ? [recovery || strategy || scaffolding].filter(Boolean)
+    : [recovery || scaffolding, learnerGuidance, strategy, checkpoints].filter(Boolean);
   const missionId = buildContext.id ?? `${goal.id}:${dateKey}:1`;
 
   return {
@@ -1324,19 +1371,22 @@ export function generateDailyMission(
       ...step,
       instruction:
         index === 0
-          ? [step.instruction, scaffolding, learnerGuidance, strategy, recovery, checkpoints]
+          ? [step.instruction, ...(kind === "review" && recovery && !focusedRecovery ? [scaffolding] : []), ...firstGuidance]
               .filter(Boolean)
               .join(" ")
           : step.instruction,
       minutes: minutes[index],
       completed: false,
     })),
+    evidencePolicy: content.explicitRequirement ? "required" : "optional",
     evidenceRequirements: content.evidenceRequirements,
     completionCriteria: content.completionCriteria,
     sourceReferences: content.sourceReferences,
     learningTargetKey:
       content.learningTargetKey ?? (topic ? `topic:${topic.id}` : null),
-    recommendationReasons: target?.reasons ?? [],
+    recommendationReasons: focusedRecovery && recurring && personalization
+      ? [...(target?.reasons ?? []).slice(0, 2), `Similar difficulty on ${personalization.matchingDays} recent study days; practice the weak point again.`]
+      : target?.reasons ?? [],
     status: "active",
     evidence: null,
     feedback: null,
@@ -1345,7 +1395,7 @@ export function generateDailyMission(
     rewardDate: dateKey,
     replacementOf: null,
     carryoverDecision: null,
-    createdAt: new Date().toISOString(),
+    createdAt: buildContext.createdAt ?? new Date().toISOString(),
     completedAt: null,
   };
 }
@@ -1389,7 +1439,7 @@ export function nextMissionId(
 }
 
 export function missionGenerationIssue(
-  state: StatQuestState,
+  state: LearningPlanningState,
   goalId: string,
 ): string | null {
   const goal = state.goals.find(
@@ -1405,28 +1455,9 @@ export function missionGenerationIssue(
   return referencePlanningIssue(goal);
 }
 
-function recentTopicFeedback(
-  state: StatQuestState,
-  goalId: string,
-  topicId: string | undefined,
-  dateKey: string,
-): MissionFeedback | null {
-  let latest: DailyMission | null = null;
-  for (const mission of state.missions) {
-    if (mission.goalId !== goalId || mission.status !== "completed" || !mission.feedback ||
-        (topicId !== undefined && mission.topicId !== topicId)) continue;
-    const date = mission.completedAt ? getLocalDateKey(new Date(mission.completedAt)) : mission.date;
-    if (date > dateKey || (mission.feedback.submittedAt &&
-        getLocalDateKey(new Date(mission.feedback.submittedAt)) > dateKey)) continue;
-    const time = mission.completedAt ?? mission.feedback.submittedAt;
-    const previousTime = latest?.completedAt ?? latest?.feedback?.submittedAt ?? "";
-    if (!latest || time > previousTime || (time === previousTime && mission.id < latest.id)) latest = mission;
-  }
-  return latest?.feedback ?? null;
-}
 
 function deliberatePracticeTarget(
-  state: StatQuestState,
+  state: LearningPlanningState,
   goal: LearningGoal,
   dateKey: string,
 ): AdaptiveTarget | null {
@@ -1449,7 +1480,7 @@ function deliberatePracticeTarget(
 }
 
 function completedConcreteTaskKeys(
-  state: StatQuestState,
+  state: LearningPlanningState,
   goalId: string,
 ): string[] {
   return state.missions
@@ -1489,27 +1520,61 @@ export function generateMissionForGoal(
   );
   const rewardEligible =
     rewardedOpportunities.size < MAX_REWARDED_MISSIONS_PER_DATE;
-  const latestReview = latestReviewForGoal(state.weeklyReviews, goalId);
+  const mission = composeLearningMission(state, goal.id, {
+    dateKey, createdAt: new Date().toISOString(), learnerContext, rewardEligible, intent: "extra",
+  });
+  if (!mission) throw new MissionGenerationError("No eligible learning activity is available.");
+  return addMissionIfAbsent(state, mission);
+}
+
+export type LearningMissionRequest = {
+  dateKey: string;
+  createdAt: string;
+  learnerContext?: LearnerContext;
+  rewardEligible?: boolean;
+  intent: "recommended" | "extra";
+};
+
+/** Shared composer: deterministic when the caller supplies a fixed state and timestamp. */
+export function composeLearningMission(
+  state: LearningPlanningState,
+  goalId: string,
+  request: LearningMissionRequest,
+): DailyMission | null {
+  const { dateKey, createdAt, learnerContext, intent } = request;
+  if (!isCalendarDate(dateKey) || !Number.isFinite(Date.parse(createdAt))) {
+    throw new MissionGenerationError("A valid study date and creation timestamp are required.");
+  }
+  const issue = missionGenerationIssue(state, goalId);
+  if (issue) throw new MissionGenerationError(issue);
+  const goal = state.goals.find(candidate => candidate.id === goalId)!;
+  const latestReview = latestReviewForGoal(state.weeklyReviews.filter(review =>
+    Number.isFinite(Date.parse(review.createdAt)) && studyDateKey(review.createdAt, state.studyCalendar) <= dateKey), goalId);
   const pace = latestReview?.nextMissionPace ?? "standard";
-  const target = selectNextTargetForGoal(state, goalId, dateKey) ??
-    deliberatePracticeTarget(state, goal, dateKey);
-  const mission = generateDailyMission(
+  const target = selectNextTargetForGoal(state, goalId, dateKey, undefined, true) ??
+    (intent === "extra" ? selectNextTargetForGoal(state, goalId, dateKey) ??
+      deliberatePracticeTarget(state, goal, dateKey) : null);
+  if (!target && intent === "recommended") return null;
+  // Preserve the existing no-topic generic path for ungrounded legacy goals.
+  // Never fall back to a completed confirmed coursework requirement.
+  if (!target && goal.courseContextReviewed && goal.courseDetails.some(detail => detail.confirmed && detail.kind === "task")) return null;
+  return generateDailyMission(
     target ? { ...goal, minutesPerDay: target.estimatedMinutes } : goal,
     pace,
     dateKey,
     learnerContext,
-    rewardEligible,
+    request.rewardEligible === true,
     {
       id: nextMissionId(state.missions, goalId, dateKey),
+      createdAt,
       review: latestReview,
       mood: effectiveMood(state, dateKey),
       target,
-      recentFeedback: recentTopicFeedback(state, goalId, target?.topicId, dateKey),
+      personalization: analyzeStudyHistory(state.missions, goalId, target?.topicId ?? null, dateKey, state.studyCalendar),
       excludedLearningTargetKeys: completedConcreteTaskKeys(state, goalId),
       allowCompletedTarget: target?.kind === "review",
     },
   );
-  return addMissionIfAbsent(state, mission);
 }
 
 function raiseDifficulty(difficulty: MissionDifficulty): MissionDifficulty {
@@ -1536,12 +1601,13 @@ function targetFromMission(
   };
 }
 
-export function replaceActiveMissionInState(
-  state: StatQuestState,
+export function replaceActiveMissionInState<T extends LearningPlanningState & { profile?: LocalProfile | null }>(
+  state: T,
   missionId: string,
   dateKey: string,
   adjustment?: MissionAdjustment,
-): StatQuestState {
+  options: { createdAt?: string; learnerContext?: LearnerContext } = {},
+): T {
   const original = state.missions.find((mission) => mission.id === missionId);
   if (!original || original.status !== "active" || original.xpAwarded) return state;
   const goal = state.goals.find(
@@ -1593,14 +1659,15 @@ export function replaceActiveMissionInState(
     { ...goal, minutesPerDay: adjustedMinutes },
     original.pace,
     dateKey,
-    state.profile ?? undefined,
+    options.learnerContext ?? state.profile ?? undefined,
     original.rewardEligible,
     {
       id: nextId,
-      review: latestReviewForGoal(state.weeklyReviews, goal.id),
+      createdAt: options.createdAt,
+      review: latestReviewForGoal(state.weeklyReviews.filter(review => studyDateKey(review.createdAt, state.studyCalendar) <= dateKey), goal.id),
       mood: effectiveMood(state, dateKey),
       target,
-      recentFeedback: recentTopicFeedback(state, goal.id, target?.topicId, dateKey),
+      personalization: adjustment === "more-challenge" ? undefined : analyzeStudyHistory(state.missions, goal.id, target?.topicId ?? null, dateKey, state.studyCalendar),
       excludedLearningTargetKeys:
         adjustment === undefined || adjustment === "different-topic"
           ? [

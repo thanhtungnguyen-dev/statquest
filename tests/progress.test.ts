@@ -51,8 +51,8 @@ test("level calculation uses 100 XP per level", () => {
   assert.equal(getLevelProgress(230).xpInLevel, 30);
 });
 
-test("completion requires every step and meaningful evidence", () => {
-  const mission = generateDailyMission(GOAL, "standard", "2026-08-19");
+test("legacy completion requires every step and meaningful evidence", () => {
+  const mission = { ...generateDailyMission(GOAL, "standard", "2026-08-19"), evidencePolicy: undefined };
 
   assert.throws(
     () =>
@@ -80,8 +80,8 @@ test("completion requires every step and meaningful evidence", () => {
   );
 });
 
-test("gibberish and unrelated evidence are rejected", () => {
-  const mission = generateDailyMission(GOAL, "standard", "2026-08-19");
+test("gibberish and unrelated required evidence are rejected", () => {
+  const mission = { ...generateDailyMission(GOAL, "standard", "2026-08-19"), evidencePolicy: "required" as const };
   const checkedMission = {
     ...mission,
     steps: mission.steps.map((step) => ({ ...step, completed: true })),
@@ -389,4 +389,16 @@ test("invalid and premature feedback cannot consume a mission feedback opportuni
       difficulty: "about-right", confidence: 4, reasons: ["independent"], submittedAt,
     }), state);
   }
+});
+
+
+test("ordinary missions can finish without a forced reflection but still require all steps", () => {
+  const mission = generateDailyMission(GOAL, "standard", "2026-08-19");
+  const evidence = { reflection: "", evidenceUrl: "", submittedAt: localNoonIso(2026, 8, 19) };
+  assert.equal(mission.evidencePolicy, "optional");
+  assert.throws(() => completeMission(mission, evidence), /Complete every mission step/);
+  const checked = { ...mission, steps: mission.steps.map(step => ({ ...step, completed: true })) };
+  assert.equal(completeMission(checked, evidence).mission.status, "completed");
+  assert.equal(completeMission(checked, { ...evidence, reflection: "Review proof errors." }).awardedXp, mission.xp);
+  assert.throws(() => completeMission(checked, { ...evidence, evidenceUrl: "javascript:alert(1)" }), /HTTP|http/);
 });

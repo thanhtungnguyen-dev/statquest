@@ -1217,16 +1217,18 @@ function contentForMissionKind(
   const approach = approaches[kind];
   const contextual = !content.explicitRequirement && context && (kind === "learn" || kind === "practice")
     ? routines[context] : null;
+  const contextTitle = contextual && context ? ({ lecture: "Study", tutorial: "Prepare for", exam: "Prepare for" }[context] + " " + activity) : null;
+  const contextObjective = contextual && context ? ({ lecture: "Understand the main ideas and practice an example.", tutorial: "Attempt the available questions before checking your answers.", exam: "Practice the important topics and fix weak areas." }[context]) : null;
   return {
     ...content,
-    title: content.explicitRequirement || !topic
+    title: contextTitle ?? (content.explicitRequirement || !topic
       ? content.title
-      : `${kind[0].toUpperCase()}${kind.slice(1)} ${topic.title}`,
-    objective: content.explicitRequirement || !topic ? content.objective : approach.lead,
+      : `${kind[0].toUpperCase()}${kind.slice(1)} ${topic.title}`),
+    objective: contextObjective ?? (content.explicitRequirement || !topic ? content.objective : approach.lead),
     steps: (contextual ?? approach.steps).map((step) => ({ ...step, instruction: step.instruction.trim() })),
     // Exact assignments retain their original grading requirements.
     // Flexible missions instead ask for evidence of the selected method.
-    evidenceRequirements: content.explicitRequirement || !topic ? content.evidenceRequirements : [
+    evidenceRequirements: contextual ? ["Optional: keep a note of mistakes or unclear concepts."] : content.explicitRequirement || !topic ? content.evidenceRequirements : [
       ...({
         learn: ["One labeled worked example and a guided first attempt", "An independent explanation or result after checking"],
         practice: ["An independent attempt on the selected topic", "An error log and a fresh corrected retry"],
@@ -1234,7 +1236,7 @@ function contentForMissionKind(
         apply: ["A result in a new context with a justified method", "A meaningful boundary or failure check and explanation"],
       }[kind]),
     ],
-    completionCriteria: content.explicitRequirement || !topic ? content.completionCriteria : [
+    completionCriteria: contextual ? ["Complete the selected activities and check your work.", "Identify any remaining weak areas."] : content.explicitRequirement || !topic ? content.completionCriteria : [
       "Complete the planned steps on the selected topic.",
       kind === "review" ? "Record the first retrieval before consulting notes." :
         kind === "learn" ? "Show the guided example and explain the final result independently." :

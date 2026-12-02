@@ -567,7 +567,7 @@ test("easy missions keep preparation and execution coherent across domain famili
     );
     assert.equal(mission.steps.length, 2);
     assert.equal(mission.steps.reduce((sum, step) => sum + step.minutes, 0), 30);
-    assert.equal(mission.steps[0].title, "Prepare and complete one focused result");
+    assert.equal(mission.steps[0].title, "Study and practice");
     assert.match(mission.steps[1].title, /correction|check/i);
   }
 

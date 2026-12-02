@@ -26,6 +26,8 @@ import { QuestBoard } from "@/components/game/quest-board";
 import { playerClassDetails } from "@/components/game/rpg-character-setup";
 import { FocusRoom } from "@/components/focus/focus-room";
 import { FocusTopbar } from "@/components/focus/focus-topbar";
+import { MissionChecklistEditor } from "@/components/focus/mission-checklist-editor";
+import { editMissionChecklist } from "@/lib/mission-checklist";
 import {
   generateMissionForGoal,
   getLocalDateKey,
@@ -3006,6 +3008,9 @@ export default function Home() {
                   </div>
                   <small>Adjustments replace this mission but preserve its one reward opportunity.</small>
                 </details>
+
+                <MissionChecklistEditor key={selectedMission.id} state={appState} mission={selectedMission}
+                  onAction={action => setAppState(current => editMissionChecklist(current, selectedMission.id, action))} />
 
                 <div className="mission-support-grid">
                   <div className="evidence-box">

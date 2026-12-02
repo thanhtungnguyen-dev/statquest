@@ -65,12 +65,18 @@ export function readLockInLearningContext(
   if (!isCalendarDate(today)) throw new Error("Invalid LockIn calendar date.");
   validateStudyCalendar(host.settings.tz);
   const goals = new Set(learning.goals.map(goal => goal.id));
+  const missionsById = new Map(learning.missions.map(mission => [mission.id, mission]));
+  const invalidPlanLinks = new Set<string>();
   const linkByPlan = new Map<string, LockInPlanLink>();
   const conflictingPlans = new Set<string>();
   const planIds = new Set(host.plan.items.map(item => item.id));
   for (const link of links) {
-    if (!planIds.has(link.planItemId) || !goals.has(link.goalId) || conflictingPlans.has(link.planItemId)) continue;
-    if (link.missionId && !learning.missions.some(mission => mission.id === link.missionId && mission.goalId === link.goalId)) continue;
+    if (conflictingPlans.has(link.planItemId)) continue;
+    if (!planIds.has(link.planItemId) || !goals.has(link.goalId) ||
+      (link.missionId && missionsById.get(link.missionId)?.goalId !== link.goalId)) {
+      invalidPlanLinks.add(link.planItemId);
+      continue;
+    }
     const prior = linkByPlan.get(link.planItemId);
     if (prior && (prior.goalId !== link.goalId || prior.missionId !== link.missionId)) {
       conflictingPlans.add(link.planItemId);
@@ -78,6 +84,8 @@ export function readLockInLearningContext(
     } else if (!prior) linkByPlan.set(link.planItemId, { ...link });
   }
 
+  // An invalid competing link cannot silently fall back to another mapping.
+  for (const id of invalidPlanLinks) linkByPlan.delete(id);
   const bySession = new Map<string, HostSession>();
   const conflictingSessions = new Set<string>();
   for (const session of host.focus.sessions) {
@@ -132,6 +140,30 @@ export function readLockInLearningContext(
   })).sort((x, y) => (priorityOrder[x.priority ?? "low"] - priorityOrder[y.priority ?? "low"]) ||
     statusOrder[x.status] - statusOrder[y.status] || x.id.localeCompare(y.id));
 
+  // Never infer completion from a card status, nor silently revive a deferred mission.
+  const planLinkIssues: { planItemId: string; missionId: string | null; kind: "invalid-link" | "conflicting-link" | "inactive-mission" | "card-done-before-mission" | "duplicate-mission-link" }[] = [];
+  for (const id of invalidPlanLinks) planLinkIssues.push({ planItemId: id, missionId: null, kind: "invalid-link" });
+  for (const id of conflictingPlans) planLinkIssues.push({ planItemId: id, missionId: null, kind: "conflicting-link" });
+  const activeCardIdsByMission = new Map<string, string[]>();
+  for (const item of host.plan.items) {
+    const missionId = linkByPlan.get(item.id)?.missionId;
+    const mission = missionId ? missionsById.get(missionId) : undefined;
+    if (!mission) continue;
+    if (item.status !== "done" && mission.status !== "active") {
+      planLinkIssues.push({ planItemId: item.id, missionId: mission.id, kind: "inactive-mission" });
+    } else if (item.status === "done" && mission.status === "active") {
+      planLinkIssues.push({ planItemId: item.id, missionId: mission.id, kind: "card-done-before-mission" });
+    } else if (item.status !== "done" && mission.status === "active") {
+      const ids = activeCardIdsByMission.get(mission.id) ?? [];
+      ids.push(item.id);
+      activeCardIdsByMission.set(mission.id, ids);
+    }
+  }
+  for (const [missionId, ids] of activeCardIdsByMission) {
+    if (ids.length > 1) for (const planItemId of ids) planLinkIssues.push({ planItemId, missionId, kind: "duplicate-mission-link" });
+  }
+  planLinkIssues.sort((a,b) => a.planItemId.localeCompare(b.planItemId) || a.kind.localeCompare(b.kind));
+
   // Memory cards retain their own daily review cap. These counts are advisory
   // and must not consume or create topic reviews, mastery or Focus credit.
   const reviewCardsInToday = host.cards.filter(card => card.column === "today" && card.isReview === true).length;
@@ -145,7 +177,7 @@ export function readLockInLearningContext(
     returnable: Math.min(room, dueInReviewColumns), deferred: Math.max(0, dueInReviewColumns - room) };
 
   const state: PortableLearningState = { ...learning, creditedFocus, workspaceFocusBudget, studyCalendar: { ...host.settings.tz }, prioritizeUrgentWork: true };
-  return { state, openPlanItems, memory, diagnostics: {
+  return { state, openPlanItems, memory, planLinkIssues, diagnostics: {
     undatedCreditedSessions, inconsistentDays,
     conflictingSessionIds: [...conflictingSessions].sort(),
     conflictingPlanIds: [...conflictingPlans].sort(),
@@ -183,13 +215,15 @@ export function inspectLockInStudyDay(
   const context = readLockInLearningContext(host, learning, links, today);
   const plan = inspectLearningPlan(context.state, today);
   const activeIds = new Set(plan.activeMissionIds);
+  const unsafeCards = new Set(context.planLinkIssues.map(issue => issue.planItemId));
+  const actionableCards = context.openPlanItems.filter(item => !unsafeCards.has(item.id));
   const activeSession = host.focus.sessions.find(session => session.status === "active" ||
     session.status === "paused" || session.status === "break-offer");
-  const linkedActive = context.openPlanItems.find(item => item.missionId !== null && activeIds.has(item.missionId));
-  const inProgress = context.openPlanItems.find(item => item.status === "in_progress");
-  const top = context.openPlanItems.find(item => item.priority === "top" &&
+  const linkedActive = actionableCards.find(item => item.missionId !== null && activeIds.has(item.missionId));
+  const inProgress = actionableCards.find(item => item.status === "in_progress");
+  const top = actionableCards.find(item => item.priority === "top" &&
     (item.status === "ready" || item.status === "in_review"));
-  const ready = context.openPlanItems.find(item => item.status === "ready" || item.status === "in_review");
+  const ready = actionableCards.find(item => item.status === "ready" || item.status === "in_review");
   const budget = context.state.workspaceFocusBudget;
   const budgetMet = budget !== undefined && budget.creditedSeconds >= budget.targetSeconds;
   const reviewCount = context.memory.reviewCardsInToday + context.memory.returnable;
@@ -205,7 +239,7 @@ export function inspectLockInStudyDay(
     reviewCount > 0 ? { kind: "review-memory" as const, count: reviewCount } :
     !budgetMet && ready ? { kind: "open-plan" as const, planItemId: ready.id } :
     plan.recommendation ? { kind: "study" as const, target: plan.recommendation } :
-    plan.nextAction === "resolve" ? { kind: "resolve" as const } :
+    plan.nextAction === "resolve" || context.planLinkIssues.length > 0 ? { kind: "resolve" as const } :
     { kind: "rest" as const };
   // Do not silently interrupt the current timer, including a break or break offer.
   // The host can show the pending recommendation beside the active session.

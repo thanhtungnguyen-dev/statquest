@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inspectLockInStudyDay, type LockInLearningSnapshot, type LockInLearningBase, type LockInPlanItem } from "../src/lib/lockin-context.ts";
-import { planPortableMission, acceptPortableMission } from "../src/lib/portable-learning.ts";
+import { planPortableMission, acceptPortableMission, deferPortableMission, completePortableMission, setPortableStepCompletion, adjustPortableMission } from "../src/lib/portable-learning.ts";
 import type { LearningGoal } from "../src/lib/types.ts";
 const today = "2026-12-01";
 const now = "2026-12-01T12:00:00.000Z";
@@ -84,4 +84,57 @@ test("confirmed overdue task dates are recognized without inventing deadlines fr
   const other = inspectLockInStudyDay(snapshot, { ...learning, goals: [ordinary] }, [], today);
   assert.equal(other.plan.recommendation, null);
   assert.equal(other.action.kind, "review-memory");
+});
+
+test("a deferred or completed mission cannot be silently revived through an old Plan card", () => {
+  const initial = inspectLockInStudyDay(host, learning, [], today).state;
+  const request = { goalId: "g", dateKey: today, createdAt: now, intent: "recommended" as const };
+  const mission = planPortableMission(initial, request)!;
+  const accepted = acceptPortableMission(initial, request, mission);
+  const snapshot = { ...host, plan: { items: [item("stale", "in_progress", "top")] } };
+  const links = [{ planItemId: "stale", goalId: "g", missionId: mission.id }];
+  const deferred = deferPortableMission(accepted, mission.id, request);
+  const before = JSON.stringify({ snapshot, deferred });
+  const result = inspectLockInStudyDay(snapshot, deferred, links, today);
+  assert.equal(result.action.kind, "resolve");
+  assert.deepEqual(result.planLinkIssues, [{ planItemId: "stale", missionId: mission.id, kind: "inactive-mission" }]);
+  assert.equal(result.openPlanItems.length, 1);
+  assert.equal(JSON.stringify({ snapshot, deferred }), before);
+  let checked = accepted;
+  for (const step of mission.steps) checked = setPortableStepCompletion(checked, mission.id, step.id, true);
+  const completed = completePortableMission(checked, mission.id, { reflection: "", evidenceUrl: "", submittedAt: now });
+  assert.equal(inspectLockInStudyDay(snapshot, completed, links, today).action.kind, "resolve");
+  const replaced = adjustPortableMission(accepted, mission.id, "less-time", request);
+  assert.equal(inspectLockInStudyDay(snapshot, replaced, links, today).action.kind, "resume-mission");
+});
+test("a Done card does not complete an active mission; duplicate and invalid links need explicit resolution", () => {
+  const initial = inspectLockInStudyDay(host, learning, [], today).state;
+  const request = { goalId: "g", dateKey: today, createdAt: now, intent: "recommended" as const };
+  const mission = planPortableMission(initial, request)!;
+  const accepted = acceptPortableMission(initial, request, mission);
+  const link = { planItemId: "a", goalId: "g", missionId: mission.id };
+  const done = inspectLockInStudyDay({ ...host, plan: { items: [item("a", "done")] } }, accepted, [link], today);
+  assert.equal(done.action.kind, "resume-mission");
+  assert.equal(done.planLinkIssues[0].kind, "card-done-before-mission");
+  assert.equal(done.state.goals[0].learningTopics[0].mastery, 0);
+  const duplicate = inspectLockInStudyDay({ ...host, plan: { items: [item("b", "ready"), item("a", "ready")] } },
+    accepted, [link, { ...link, planItemId: "b" }], today);
+  assert.equal(duplicate.action.kind, "resume-mission");
+  assert.deepEqual(duplicate.planLinkIssues.map(issue => issue.kind), ["duplicate-mission-link", "duplicate-mission-link"]);
+  const invalid = inspectLockInStudyDay({ ...host, plan: { items: [item("a", "in_progress")] } },
+    learning, [{ ...link, missionId: "missing" }], today);
+  assert.equal(invalid.planLinkIssues[0].kind, "invalid-link");
+  assert.notEqual(invalid.action.kind, "resume-plan");
+});
+test("an invalid competing goal link cannot attribute historical Focus to a guessed owner", () => {
+  const snapshot: LockInLearningSnapshot = { ...host, plan: { items: [item("a", "ready")] },
+    focus: { ...host.focus, daily: { [today]: 600 }, sessions: [
+      { id: "s", taskId: "a", phase: "focus", status: "done", creditedSec: 600, completedFocusDay: today },
+    ] } };
+  const result = inspectLockInStudyDay(snapshot, learning, [
+    { planItemId: "a", goalId: "g" }, { planItemId: "a", goalId: "missing" },
+  ], today);
+  assert.equal(result.state.creditedFocus.length, 0);
+  assert.equal(result.diagnostics.unattributedSecondsToday, 600);
+  assert.equal(result.planLinkIssues[0].kind, "invalid-link");
 });

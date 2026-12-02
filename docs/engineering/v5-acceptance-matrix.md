@@ -39,3 +39,6 @@ Verified revision 3ef7b33: 247/247 unit/regression tests, 124/124 per timezone, 
 
 
 Verified b432797: 249/249 tests, both 124/124 timezone suites, 0 dependency findings, CI passed. Benchmark median 118.24 ms, p95 165.79 ms (15 samples). Added portable lifecycle actions for explicit deferral and safe adjustment, with deterministic timestamp and host Focus protection tests. Final browser/CI verification required for latest revision. The deferral policy is a product default, not measured learner efficacy.
+
+
+Verified revision 9f05a6e: [CI](https://github.com/thanhtungnguyen-dev/statquest/actions/runs/46821060435) and [browser audit](https://github.com/thanhtungnguyen-dev/statquest/actions/runs/46821062460) passed, 252/252 tests, 127/127 in each timezone, no dependency findings; Node 22 benchmark 112.84 ms median / 285.15 ms p95. Manual source audit identified a stale Plan-card recommendation after explicit deferral/replacement; added read-only reconciliation and three regression tests. Latest revision still requires separate verification.

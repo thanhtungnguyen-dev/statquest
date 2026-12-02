@@ -272,4 +272,6 @@ export type LearningPlanningState = Pick<StatQuestState,
   focusSessions?: FocusSession[];
   /** When supplied (even []), this is authoritative instead of focusSessions. */
   creditedFocus?: readonly CreditedStudyFocus[];
+  /** Optional host-wide daily target, independently authoritative; never sum with attributed credits. */
+  workspaceFocusBudget?: { localDate: string; targetSeconds: number; creditedSeconds: number };
 };

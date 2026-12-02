@@ -447,7 +447,13 @@ function rankTopic(
     score -= Math.min(POLICY.maxSkipPenalty, skipped * POLICY.repeatedSkipPenalty);
   }
   const minutesToday = history?.focusMinutesToday ?? 0;
-  const remaining = Math.max(0, goal.minutesPerDay - minutesToday);
+  const goalRemaining = Math.max(0, goal.minutesPerDay - minutesToday);
+  const budget = state.workspaceFocusBudget;
+  const workspaceRemaining = automatic && budget?.localDate === today &&
+    Number.isSafeInteger(budget.targetSeconds) && budget.targetSeconds > 0 &&
+    Number.isSafeInteger(budget.creditedSeconds) && budget.creditedSeconds >= 0
+    ? Math.max(0, Math.ceil((budget.targetSeconds - budget.creditedSeconds) / 60)) : null;
+  const remaining = workspaceRemaining === null ? goalRemaining : Math.min(goalRemaining, workspaceRemaining);
   // A finished mission is sufficient for routine daily work, even without a timer.
   // Required coursework, due reviews and imminent assessments remain eligible.
   if (automatic && (remaining === 0 || history?.completedMissionToday) && !urgent && !oneOffTask && kind !== "review") return null;
@@ -477,10 +483,10 @@ function rankTopic(
   // Shorten the next block after recorded focus work, without changing
   // the saved daily goal. When the budget is spent, urgent/due work is
   // still available as a small optional block.
-  const estimatedMinutes = minutesToday > 0
+  const estimatedMinutes = remaining < goal.minutesPerDay
     ? Math.min(goal.minutesPerDay, Math.max(15, remaining))
     : goal.minutesPerDay;
-  if (minutesToday > 0 && estimatedMinutes < goal.minutesPerDay) {
+  if (estimatedMinutes < goal.minutesPerDay) {
     reasons.splice(Math.min(2, reasons.length), 0, remaining >= 15
       ? `${remaining} minutes remain in your recorded daily focus budget`
       : "Your daily focus target is nearly met; this is a short optional block");

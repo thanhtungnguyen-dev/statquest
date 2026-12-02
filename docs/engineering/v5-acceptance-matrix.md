@@ -21,3 +21,6 @@ Scope: improve the independent learning engine before any host application integ
 | Final score >90 and release | requires latest CI, browser audit, manual mission review and no blocking issues | Not yet accepted |
 
 Prior verified checkpoints: e12af90 full CI with 225/225 tests and browser audit passed; 1290ca3 full CI and browser audit passed. Record newer evidence only after checking the actual workflow results. No score is assigned solely from test count.
+
+
+Source-aware compatibility added: `lockin-context.ts` and `lockin-context.test.ts` implement a read-only adapter for the supplied LockIn v1.0.0 archive. Global budget comes from `focus.daily`; dated, explicitly linked credits are attributed conservatively. Host Plan, Memory and learning completion stay separate. Fixed-offset date policy and durable host mapping are still integration requirements. Latest CI and source-specific runtime verification required.

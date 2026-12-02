@@ -19,3 +19,6 @@ Acceptance requires deterministic replay, one credit source, no XP or timer side
 
 
 The contract also provides `acceptPortableMission(state, request, preview)` to recompute and reject stale or altered previews, while making retries of an already accepted record a no-op. The host must still commit atomically against a current state revision. `editPortableChecklist` reuses existing checklist guards, accepts host-provided locked mission IDs and protected step IDs, and never touches Focus credits. Completion cannot precede mission creation. The host must pass real Focus protection information; the learning module cannot infer it.
+
+
+For the supplied LockIn v1.0.0 archive, see [LockIn source compatibility](lockin-source-compatibility.md). The read-only adapter accepts structural host DTOs and confirmed links, uses canonical daily seconds for global workload, and treats Memory review capacity independently. It does not modify the host.

@@ -27,6 +27,7 @@ import {
 import { missionKindForTopic } from "./learning-map.ts";
 import { isCalendarDate, referencePlanningIssue } from "./study-records.ts";
 import { practicalRecovery } from "./practical-recovery.ts";
+import { identifyStudyActivity, studyActivityRoutine, type StudyActivity } from "./study-activity.ts";
 import { analyzeStudyHistory, type StudyPersonalization } from "./study-personalization.ts";
 
 export type LearnerContext = Pick<
@@ -69,6 +70,7 @@ type GroundedMissionContent = Pick<
   steps: MissionTemplate["steps"];
   explicitRequirement: boolean;
   learningTargetKey: string | null;
+  activity?: StudyActivity;
 };
 
 export class MissionGenerationError extends Error {
@@ -949,6 +951,7 @@ function contentForMissionKind(
   kind: MissionKind,
   topic: LearningTopic | undefined,
   domain: MissionDomain,
+  subject: string,
 ): GroundedMissionContent {
   const topicTitle = topic?.title ?? "the current subject";
   const foundation = content.explicitRequirement
@@ -1193,44 +1196,21 @@ function contentForMissionKind(
       ],
     },
   };
-  // Treat explicit activity labels as context, not as proof of a scheduled deadline.
-  // Confirmed one-off assignments always keep their exact source requirements.
-  const activity = topic?.title ?? content.title;
-  const context = /\b(?:tutorial|recitation|problem set)\b/i.test(activity) ? "tutorial"
-    : /\b(?:exam|midterm|final exam|quiz|test preparation)\b/i.test(activity) ? "exam"
-    : /\b(?:lecture|lesson)\b/i.test(activity) ? "lecture" : null;
-  const routines: Record<"tutorial" | "exam" | "lecture", MissionTemplate["steps"]> = {
-    tutorial: [
-      { title: "Review the related material", instruction: "Review the concepts needed for this tutorial." },
-      { title: "Attempt the tutorial questions", instruction: "Try the available questions independently before checking solutions." },
-      { title: "Check your answers", instruction: "Correct mistakes and mark any questions you still cannot solve." },
-      { title: "Retry one difficult question", instruction: "Try it again without looking at the solution." },
-    ],
-    exam: [
-      { title: "Review key topics", instruction: "Identify the important topics and any gaps using your available course material." },
-      { title: "Practice without notes", instruction: "Attempt relevant questions or a mock exam if you have one." },
-      { title: "Review mistakes", instruction: "Check answers and identify what caused each error." },
-      { title: "Retry weak questions", instruction: "Solve the questions you missed without using the answer key." },
-    ],
-    lecture: [
-      { title: "Learn the key ideas", instruction: "Read the lecture and identify its main concepts." },
-      { title: "Work through examples", instruction: "Use the available lecture examples to understand the method." },
-      { title: "Practice independently", instruction: "Attempt a relevant exercise or explain one idea without notes." },
-      { title: "Check your understanding", instruction: "Check the result and mark anything that still needs review." },
-    ],
-  };
+  // Use only explicit labels and keep required coursework unchanged.
+  const activityLabel = topic?.title ?? subject;
+  const context = identifyStudyActivity(activityLabel);
   const approach = approaches[kind];
-  const contextual = !content.explicitRequirement && context && (kind === "learn" || kind === "practice")
-    ? routines[context] : null;
-  const contextTitle = contextual && context ? ({ lecture: "Study", tutorial: "Prepare for", exam: "Prepare for" }[context] + " " + activity) : null;
-  const contextObjective = contextual && context ? ({ lecture: "Understand the main ideas and practice an example.", tutorial: "Attempt the available questions before checking your answers.", exam: "Practice the important topics and fix weak areas." }[context]) : null;
+  const contextual = !content.explicitRequirement && context &&
+    (kind === "learn" || kind === "practice" || (kind === "apply" && context === "project"))
+    ? studyActivityRoutine(context, activityLabel) : null;
   return {
     ...content,
-    title: contextTitle ?? (content.explicitRequirement || !topic
+    activity: contextual ? context ?? undefined : undefined,
+    title: contextual?.title ?? (content.explicitRequirement || !topic
       ? content.title
       : `${kind[0].toUpperCase()}${kind.slice(1)} ${topic.title}`),
-    objective: contextObjective ?? (content.explicitRequirement || !topic ? content.objective : `Study ${topic.title}. ${approach.lead}`),
-    steps: (contextual ?? approach.steps).map((step) => ({ ...step, instruction: step.instruction.trim() })),
+    objective: contextual?.objective ?? (content.explicitRequirement || !topic ? content.objective : `Study ${topic.title}. ${approach.lead}`),
+    steps: (contextual?.steps ?? approach.steps).map((step) => ({ ...step, instruction: step.instruction.trim() })),
     // Exact assignments retain their original grading requirements.
     // Flexible missions instead ask for evidence of the selected method.
     evidenceRequirements: contextual ? ["Optional: keep a note of mistakes or unclear concepts."] : content.explicitRequirement || !topic ? content.evidenceRequirements : [
@@ -1330,7 +1310,7 @@ export function generateDailyMission(
     learnerContext,
     grounded !== null,
   );
-  const kindContent = contentForMissionKind(baseContent, kind, topic, domain);
+  const kindContent = contentForMissionKind(baseContent, kind, topic, domain, goal.subject);
   // Only flexible study missions may be reshaped. Exact source tasks must remain intact.
   const personalization = buildContext.personalization;
   const recentFeedback = personalization?.latestFeedback ?? buildContext.recentFeedback;
@@ -1360,7 +1340,9 @@ export function generateDailyMission(
     : "";
   // The recovery checklist already embodies the feedback. Do not repeat it or
   // attach incompatible beginner/advanced guidance to the same first action.
-  const firstGuidance = focusedRecovery ? [] : [recovery || scaffolding, learnerGuidance, strategy, checkpoints].filter(Boolean);
+  const firstGuidance = focusedRecovery ? [] : kindContent.activity
+    ? [recovery || strategy || scaffolding].filter(Boolean)
+    : [recovery || scaffolding, learnerGuidance, strategy, checkpoints].filter(Boolean);
   const missionId = buildContext.id ?? `${goal.id}:${dateKey}:1`;
 
   return {

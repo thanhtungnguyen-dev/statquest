@@ -20,3 +20,6 @@ Long-term personalization: examine the five most recent distinct feedback days w
 
 
 Portable planning contract v1: explicit host-owned credited seconds, deterministic mission preview with a supplied timestamp, and separate step completion, mission completion and feedback. No timer, XP ledger or UI is required. StatQuest uses the same composer, retaining its legacy reward policy. See portable-learning-contract.md. Integration remains deferred; host transaction, timezone and mapping requirements are documented.
+
+
+Activity coverage: explicit preview, lecture, tutorial, exam, assignment, project and memorization labels use simple, distinct routines. Normal concept learning/practice/application and closed-book review still use existing domain-specific methods; targeted recovery can supersede flexible routines. Required source tasks retain their exact requirements. No dates or question numbers are invented. Ambiguous technical labels such as assignment operator and project management are not treated as course tasks.

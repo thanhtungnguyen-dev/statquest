@@ -1,0 +1,23 @@
+# V5 acceptance matrix — standalone learning engine
+
+Scope: improve the independent learning engine before any host application integration. Do not modify or deploy the host application. A feature implemented in source is not a passed release gate until tests for that revision finish.
+
+| Requirement | Implementation / evidence | Status |
+| --- | --- | --- |
+| Context-aware topic selection | adaptive-learning.ts; existing eligibility and confirmed-source tests | Implemented |
+| Clear 2–4 step missions | mission-generator.ts, study-activity.ts, practical-recovery.ts; label and budget tests | Implemented |
+| Preview, learn, tutorial, assignment, exam, project, memorization, review, practice, apply | activity routines + domain approaches + recovery | Implemented |
+| User edits checklist | mission-checklist.ts and UI; protected steps, minimum work, reward identity tests | Implemented |
+| Outcome-based planning and rest | automatic daily stopping, due review and required-work exceptions | Implemented |
+| Simple self-reported feedback | four outcomes and optional detailed feedback | Implemented |
+| No mandatory notes for ordinary study | optional evidence policy; strict source tasks and legacy policy retained | Implemented |
+| Adaptation from recent and recurring obstacles | practical-recovery.ts and study-personalization.ts | Implemented |
+| Retention and mastery invariants | learning-map.ts; prior regression tests and feedback idempotence | Implemented |
+| Independent host interface | portable-learning.ts; deterministic previews, safe acceptance, explicit completion and feedback | Implemented |
+| One canonical Focus credit source | credited-study-focus.ts; duplicate and conflicting ID tests; no XP/timer side effects | Implemented |
+| Existing StatQuest behavior | full CI and browser audit of earlier revisions; rerun latest | Latest verification required |
+| Real learner mission quality | synthetic scenario tests are not longitudinal evidence | Pending practical evaluation |
+| Actual LockIn integration and host data migration | Requires host source and separate approved merge phase | Deferred / outside standalone scope |
+| Final score >90 and release | requires latest CI, browser audit, manual mission review and no blocking issues | Not yet accepted |
+
+Prior verified checkpoints: e12af90 full CI with 225/225 tests and browser audit passed; 1290ca3 full CI and browser audit passed. Record newer evidence only after checking the actual workflow results. No score is assigned solely from test count.

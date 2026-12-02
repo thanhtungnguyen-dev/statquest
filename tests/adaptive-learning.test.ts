@@ -1304,3 +1304,23 @@ test("recurring obstacles shape a new mission while explicit challenge overrides
   assert.notEqual(adjusted.steps[0].title, "Review previous mistakes");
   assert.equal(adjusted.rewardOpportunityId, next.rewardOpportunityId);
 });
+
+
+test("preview, assignment, project and memorization labels compose practical missions", () => {
+  for (const [title, expected] of [
+    ["Preview Lecture 12", "Prepare questions"],
+    ["Assignment 2", "Check against requirements"],
+    ["Build a project", "Test your work"],
+    ["English vocabulary", "Test yourself"],
+  ] as const) {
+    const selected = topic("activity", "unseen", { title });
+    const g = goal({ minutesPerDay: 60, learningTopics: [selected] });
+    const mission = generateDailyMission(g, "standard", "2026-08-24", undefined, true, {
+      target: targetFor(g, selected, "learn"),
+    });
+    assert.ok(mission.steps.some(step => step.title === expected));
+    assert.equal(mission.topicId, selected.id);
+    assert.equal(mission.evidencePolicy, "optional");
+    assert.equal(mission.steps.reduce((sum, step) => sum + step.minutes, 0), 60);
+  }
+});

@@ -1,0 +1,18 @@
+# Portable learning contract (v1)
+
+The rule-based planner is independent of a particular UI or timer. The host owns IDs, user preferences, durable persistence, scheduling UI, and the canonical Focus ledger. This is a boundary prepared for later integration, not an integration of two applications.
+
+## Use
+Import `inspectLearningPlan`, `planPortableMission`, `setPortableStepCompletion`, `completePortableMission`, and `recordPortableFeedback` from `src/lib/portable-learning.ts`. Supply a `PortableLearningState` containing goals, missions, mood/moodDate, weeklyReviews, and creditedFocus. No profile, XP balance, streak, React or localStorage required.
+
+- `inspectLearningPlan(state, dateKey)` returns active mission IDs, recommendation, due review count, blocked goals and a simple next action.
+- `planPortableMission` returns an uncommitted mission or null. Recommended mode respects eligibility and daily stopping; extra mode represents an explicit user request. Supply a fixed creation timestamp and study date. Persist the returned mission atomically after acceptance, rechecking current state and ID uniqueness. Do not generate duplicate accepted missions on retries.
+- `setPortableStepCompletion` records explicit user completion. A timer expiration must not be treated as proof of study.
+- `completePortableMission` checks all steps and evidence policy, never credits Focus, never awards XP and does not change mastery.
+- `recordPortableFeedback` applies existing self-reported feedback and retention rules, once per completed mission.
+- Host ledger records have stable unique ID, goal ID, local calendar date and already credited integer seconds. Identical duplicate IDs count once; conflicting valid copies are excluded. If a day crosses midnight, the host must split credit according to its chosen calendar policy with distinct IDs. Do not pass pauses, breaks, uncredited or overlapping time. An empty ledger is authoritative. Unmapped Focus is not assumed to belong to a goal.
+
+## Limitations
+The core still uses existing domain DTOs, including legacy mission reward fields (disabled for portable missions). Calendar calculations use the runtime's local timezone for legacy mission/feedback timestamps; host date keys must match that timezone. Source extraction and file access are outside this boundary. The host must map Plan Board and Calendar records and handle transactions, backups and synchronization; this contract does not implement those functions. It does not calculate rank, manage a camera, start a timer, or prove mastery. Existing legacy UI continues using its original timer and reward accounting. No host integration is claimed until the real host source and regression fixtures are available.
+
+Acceptance requires deterministic replay, one credit source, no XP or timer side effects, feedback idempotence, source safety, due-review exceptions, and parity with the existing engine.

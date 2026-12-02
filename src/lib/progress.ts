@@ -320,11 +320,11 @@ export function completeMissionInState(
   };
 }
 
-export function applyMissionFeedbackInState(
-  state: StatQuestState,
+export function applyMissionFeedbackInState<T extends Pick<StatQuestState, "goals" | "missions">>(
+  state: T,
   missionId: string,
   feedback: MissionFeedback,
-): StatQuestState {
+): T {
   const mission = state.missions.find((candidate) => candidate.id === missionId);
   if (
     !mission ||

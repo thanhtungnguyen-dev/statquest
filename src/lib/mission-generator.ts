@@ -13,6 +13,7 @@ import type {
   MissionSourceReference,
   MissionWorkload,
   StatQuestState,
+  LearningPlanningState,
   WeeklyReview,
 } from "@/lib/types";
 import { effectiveMood } from "./progress.ts";
@@ -24,7 +25,7 @@ import {
   type AdaptiveTarget,
 } from "./adaptive-learning.ts";
 import { missionKindForTopic } from "./learning-map.ts";
-import { referencePlanningIssue } from "./study-records.ts";
+import { isCalendarDate, referencePlanningIssue } from "./study-records.ts";
 import { practicalRecovery } from "./practical-recovery.ts";
 import { analyzeStudyHistory, type StudyPersonalization } from "./study-personalization.ts";
 
@@ -54,6 +55,7 @@ type MissionBuildContext = {
   allowCompletedTarget?: boolean;
   recentFeedback?: MissionFeedback | null;
   personalization?: StudyPersonalization;
+  createdAt?: string;
 };
 
 type GroundedMissionContent = Pick<
@@ -1404,7 +1406,7 @@ export function generateDailyMission(
     rewardDate: dateKey,
     replacementOf: null,
     carryoverDecision: null,
-    createdAt: new Date().toISOString(),
+    createdAt: buildContext.createdAt ?? new Date().toISOString(),
     completedAt: null,
   };
 }
@@ -1448,7 +1450,7 @@ export function nextMissionId(
 }
 
 export function missionGenerationIssue(
-  state: StatQuestState,
+  state: LearningPlanningState,
   goalId: string,
 ): string | null {
   const goal = state.goals.find(
@@ -1466,7 +1468,7 @@ export function missionGenerationIssue(
 
 
 function deliberatePracticeTarget(
-  state: StatQuestState,
+  state: LearningPlanningState,
   goal: LearningGoal,
   dateKey: string,
 ): AdaptiveTarget | null {
@@ -1489,7 +1491,7 @@ function deliberatePracticeTarget(
 }
 
 function completedConcreteTaskKeys(
-  state: StatQuestState,
+  state: LearningPlanningState,
   goalId: string,
 ): string[] {
   return state.missions
@@ -1529,21 +1531,53 @@ export function generateMissionForGoal(
   );
   const rewardEligible =
     rewardedOpportunities.size < MAX_REWARDED_MISSIONS_PER_DATE;
-  const latestReview = latestReviewForGoal(state.weeklyReviews, goalId);
+  const mission = composeLearningMission(state, goal.id, {
+    dateKey, createdAt: new Date().toISOString(), learnerContext, rewardEligible, intent: "extra",
+  });
+  if (!mission) throw new MissionGenerationError("No eligible learning activity is available.");
+  return addMissionIfAbsent(state, mission);
+}
+
+export type LearningMissionRequest = {
+  dateKey: string;
+  createdAt: string;
+  learnerContext?: LearnerContext;
+  rewardEligible?: boolean;
+  intent: "recommended" | "extra";
+};
+
+/** Shared composer: deterministic when the caller supplies a fixed state and timestamp. */
+export function composeLearningMission(
+  state: LearningPlanningState,
+  goalId: string,
+  request: LearningMissionRequest,
+): DailyMission | null {
+  const { dateKey, createdAt, learnerContext, intent } = request;
+  if (!isCalendarDate(dateKey) || !Number.isFinite(Date.parse(createdAt))) {
+    throw new MissionGenerationError("A valid study date and creation timestamp are required.");
+  }
+  const issue = missionGenerationIssue(state, goalId);
+  if (issue) throw new MissionGenerationError(issue);
+  const goal = state.goals.find(candidate => candidate.id === goalId)!;
+  const latestReview = latestReviewForGoal(state.weeklyReviews.filter(review =>
+    Number.isFinite(Date.parse(review.createdAt)) && getLocalDateKey(new Date(review.createdAt)) <= dateKey), goalId);
   const pace = latestReview?.nextMissionPace ?? "standard";
-  // Use the same eligibility as the automatic suggestion first, so the displayed
-  // recommendation and the generated mission cannot disagree after a daily goal is met.
   const target = selectNextTargetForGoal(state, goalId, dateKey, undefined, true) ??
-    selectNextTargetForGoal(state, goalId, dateKey) ??
-    deliberatePracticeTarget(state, goal, dateKey);
-  const mission = generateDailyMission(
+    (intent === "extra" ? selectNextTargetForGoal(state, goalId, dateKey) ??
+      deliberatePracticeTarget(state, goal, dateKey) : null);
+  if (!target && intent === "recommended") return null;
+  // Preserve the existing no-topic generic path for ungrounded legacy goals.
+  // Never fall back to a completed confirmed coursework requirement.
+  if (!target && goal.courseContextReviewed && goal.courseDetails.some(detail => detail.confirmed && detail.kind === "task")) return null;
+  return generateDailyMission(
     target ? { ...goal, minutesPerDay: target.estimatedMinutes } : goal,
     pace,
     dateKey,
     learnerContext,
-    rewardEligible,
+    request.rewardEligible === true,
     {
       id: nextMissionId(state.missions, goalId, dateKey),
+      createdAt,
       review: latestReview,
       mood: effectiveMood(state, dateKey),
       target,
@@ -1552,7 +1586,6 @@ export function generateMissionForGoal(
       allowCompletedTarget: target?.kind === "review",
     },
   );
-  return addMissionIfAbsent(state, mission);
 }
 
 function raiseDifficulty(difficulty: MissionDifficulty): MissionDifficulty {

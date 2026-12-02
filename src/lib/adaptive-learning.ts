@@ -1,4 +1,5 @@
 import { classifyLearningOutcome, missionKindForTopic } from "./learning-map.ts";
+import { normalizeCreditedStudyFocus } from "./credited-study-focus.ts";
 import { hasCompletedFocus, isCalendarDate, referencePlanningIssue } from "./study-records.ts";
 import type {
   CourseDetail,
@@ -8,7 +9,7 @@ import type {
   LearningTopic,
   MissionDifficulty,
   MissionKind,
-  StatQuestState,
+  LearningPlanningState,
 } from "./types.ts";
 
 export type AdaptiveTarget = {
@@ -69,7 +70,7 @@ type GoalHistory = {
   lastCompletion: Map<string, string>;
   latestActivity: string | null;
   studyDays: Set<string>;
-  latestReview: StatQuestState["weeklyReviews"][number] | null;
+  latestReview: LearningPlanningState["weeklyReviews"][number] | null;
   latestCompletedMission: Map<string, DailyMission>;
   skipsToday: Map<string, number>;
   focusMinutesToday: number;
@@ -77,7 +78,7 @@ type GoalHistory = {
   completedSourceFacts: Set<string>;
 };
 
-function indexHistory(state: StatQuestState, today: string): Map<string, GoalHistory> {
+function indexHistory(state: LearningPlanningState, today: string): Map<string, GoalHistory> {
   const index = new Map<string, GoalHistory>();
   const bounds = weekBounds(today);
   const get = (id: string): GoalHistory => {
@@ -121,12 +122,27 @@ function indexHistory(state: StatQuestState, today: string): Map<string, GoalHis
       entry.latestCompletedMission.set(mission.topicId, mission);
     }
   }
-  for (const session of state.focusSessions) {
-    if (session.goalId && session.completedAt && hasCompletedFocus(session)) {
-      const date = localCompletionKey(session.completedAt);
-      record(session.goalId, date);
-      if (date === today && Number.isFinite(session.focusMinutes) && session.focusMinutes > 0) {
-        get(session.goalId).focusMinutesToday += session.focusMinutes;
+  if (state.creditedFocus !== undefined) {
+    // The host ledger is the sole source of credit in portable mode.
+    // Accumulate seconds before converting so split short sessions are not lost.
+    const secondsToday = new Map<string, number>();
+    for (const credit of normalizeCreditedStudyFocus(state.creditedFocus)) {
+      if (credit.localDate > today) continue;
+      record(credit.goalId, credit.localDate);
+      if (credit.localDate === today) {
+        const seconds = (secondsToday.get(credit.goalId) ?? 0) + credit.creditedSeconds;
+        secondsToday.set(credit.goalId, Math.min(Number.MAX_SAFE_INTEGER, seconds));
+      }
+    }
+    for (const [goalId, seconds] of secondsToday) get(goalId).focusMinutesToday = Math.floor(seconds / 60);
+  } else {
+    for (const session of state.focusSessions ?? []) {
+      if (session.goalId && session.completedAt && hasCompletedFocus(session)) {
+        const date = localCompletionKey(session.completedAt);
+        record(session.goalId, date);
+        if (date === today && Number.isFinite(session.focusMinutes) && session.focusMinutes > 0) {
+          get(session.goalId).focusMinutesToday += session.focusMinutes;
+        }
       }
     }
   }
@@ -159,7 +175,7 @@ function localCompletionKey(timestamp: string): string {
 }
 
 export function weeklyStudyDayCount(
-  state: StatQuestState,
+  state: LearningPlanningState,
   goalId: string,
   today: string,
 ): number {
@@ -176,7 +192,7 @@ export type WeeklySchedulePressure = {
 };
 
 export function weeklySchedulePressure(
-  state: StatQuestState,
+  state: LearningPlanningState,
   goal: LearningGoal,
   today: string,
 ): WeeklySchedulePressure {
@@ -345,7 +361,7 @@ export function cognitiveDifficultyForTarget(
 }
 
 function rankTopic(
-  state: StatQuestState,
+  state: LearningPlanningState,
   goal: LearningGoal,
   topic: LearningTopic,
   today: string,
@@ -486,7 +502,7 @@ function rankTopic(
 }
 
 function bestForGoal(
-  state: StatQuestState,
+  state: LearningPlanningState,
   goal: LearningGoal,
   today: string,
   history: GoalHistory | undefined,
@@ -521,7 +537,7 @@ function bestForGoal(
 }
 
 export function selectNextTargetForGoal(
-  state: StatQuestState,
+  state: LearningPlanningState,
   goalId: string,
   today: string,
   excludeTopicId?: string,
@@ -534,7 +550,7 @@ export function selectNextTargetForGoal(
 }
 
 export function recommendNextTarget(
-  state: StatQuestState,
+  state: LearningPlanningState,
   today: string,
 ): AdaptiveTarget | null {
   const activeMissions = state.missions.filter((mission) => mission.status === "active");
@@ -559,7 +575,7 @@ export function recommendNextTarget(
 }
 
 /** Count actionable due reviews using the same candidate eligibility as ranking. */
-export function countDueReviewTargets(state: StatQuestState, today: string): number {
+export function countDueReviewTargets(state: LearningPlanningState, today: string): number {
   if (!isCalendarDate(today)) return 0;
   const history = indexHistory(state, today);
   let count = 0;

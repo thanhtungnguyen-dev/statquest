@@ -255,3 +255,21 @@ export interface StatQuestState {
   focusSessions: FocusSession[];
   weeklyReviews: WeeklyReview[];
 }
+
+
+/** Host-owned, already credited Focus time. Never starts or completes a timer. */
+export interface CreditedStudyFocus {
+  id: string;
+  goalId: string;
+  localDate: string;
+  creditedSeconds: number;
+}
+
+/** Planning is independent of a profile, renderer, reward system and persistence. */
+export type LearningPlanningState = Pick<StatQuestState,
+  "goals" | "missions" | "mood" | "moodDate" | "weeklyReviews"
+> & {
+  focusSessions?: FocusSession[];
+  /** When supplied (even []), this is authoritative instead of focusSessions. */
+  creditedFocus?: readonly CreditedStudyFocus[];
+};

@@ -17,3 +17,6 @@ Recovery composition: flexible practice/review missions now change the actual ch
 
 
 Long-term personalization: examine the five most recent distinct feedback days within a 28-day window for the exact goal/topic. Repeated specific obstacles require at least two days; generic recent difficulty can reuse a recurring obstacle, whereas recent success or a new specific obstacle prevents stale patterns overriding the learner. No mastery or reward changes, no camera or Focus time used to infer knowledge. The learner's explicit more-challenge action bypasses recovery. Pure history analysis is separated from UI and storage. Policy limits are defaults and need real learner validation.
+
+
+Portable planning contract v1: explicit host-owned credited seconds, deterministic mission preview with a supplied timestamp, and separate step completion, mission completion and feedback. No timer, XP ledger or UI is required. StatQuest uses the same composer, retaining its legacy reward policy. See portable-learning-contract.md. Integration remains deferred; host transaction, timezone and mapping requirements are documented.

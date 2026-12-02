@@ -123,3 +123,6 @@ The policy balances several learning signals, but its weights are hand-designed.
 Future evaluation should use a consented learner-outcome dataset, compare against deadline-only and fixed-review baselines, and measure task relevance, completion, delayed recall, ranking latency and extraction memory. Do not equate passing tests with pedagogical effectiveness.
 
 **Implementation:** [adaptive-learning.ts](../../src/lib/adaptive-learning.ts), [mission-generator.ts](../../src/lib/mission-generator.ts), [learning-map.ts](../../src/lib/learning-map.ts), [study-records.ts](../../src/lib/study-records.ts), [adaptive tests](../../tests/adaptive-learning.test.ts).
+
+
+V5 additions are documented in [practical missions](practical-missions-v5.md) and [portable learning contract](portable-learning-contract.md). Routine automatic work now stops after a completed mission or spent daily budget; urgent and due work and confirmed tasks remain eligible. Ordinary study notes are optional. Portable hosts provide their own credited Focus ledger and do not use StatQuest rewards.

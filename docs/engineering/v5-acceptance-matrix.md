@@ -24,3 +24,6 @@ Prior verified checkpoints: e12af90 full CI with 225/225 tests and browser audit
 
 
 Source-aware compatibility added: `lockin-context.ts` and `lockin-context.test.ts` implement a read-only adapter for the supplied LockIn v1.0.0 archive. Global budget comes from `focus.daily`; dated, explicitly linked credits are attributed conservatively. Host Plan, Memory and learning completion stay separate. Fixed-offset date policy and durable host mapping are still integration requirements. Latest CI and source-specific runtime verification required.
+
+
+Configured calendar support implemented in study-calendar.ts with fixed-offset and stable event-day tests. Legacy records without saved event days retain calendar-based fallback. Latest CI verification required.

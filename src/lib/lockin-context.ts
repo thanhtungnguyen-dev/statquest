@@ -4,6 +4,7 @@
  * This module does not modify or import the host app.
  */
 import { isCalendarDate } from "./study-records.ts";
+import { validateStudyCalendar } from "./study-calendar.ts";
 import type { CreditedStudyFocus, DailyMission } from "./types.ts";
 import type { PortableLearningState } from "./portable-learning.ts";
 
@@ -62,6 +63,7 @@ export function readLockInLearningContext(
   today: string,
 ) {
   if (!isCalendarDate(today)) throw new Error("Invalid LockIn calendar date.");
+  validateStudyCalendar(host.settings.tz);
   const goals = new Set(learning.goals.map(goal => goal.id));
   const linkByPlan = new Map<string, LockInPlanLink>();
   const conflictingPlans = new Set<string>();
@@ -142,7 +144,7 @@ export function readLockInLearningContext(
   const memory = { reviewCardsInToday, dueInReviewColumns, reviewedToday,
     returnable: Math.min(room, dueInReviewColumns), deferred: Math.max(0, dueInReviewColumns - room) };
 
-  const state: PortableLearningState = { ...learning, creditedFocus, workspaceFocusBudget };
+  const state: PortableLearningState = { ...learning, creditedFocus, workspaceFocusBudget, studyCalendar: { ...host.settings.tz } };
   return { state, openPlanItems, memory, diagnostics: {
     undatedCreditedSessions, inconsistentDays,
     conflictingSessionIds: [...conflictingSessions].sort(),
@@ -152,7 +154,7 @@ export function readLockInLearningContext(
     // budget. They cannot establish which topic or goal was studied.
     unattributedSecondsToday: workspaceFocusBudget ? workspaceFocusBudget.creditedSeconds -
       creditedFocus.filter(record => record.localDate === today).reduce((sum, record) => sum + record.creditedSeconds, 0) : null,
-    fixedOffsetRequiresCalendarAlignment: host.settings.tz.mode === "offset",
+    calendarMode: host.settings.tz.mode,
   } };
 }
 

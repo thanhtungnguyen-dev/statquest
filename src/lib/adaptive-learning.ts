@@ -1,5 +1,6 @@
 import { classifyLearningOutcome, missionKindForTopic } from "./learning-map.ts";
 import { normalizeCreditedStudyFocus } from "./credited-study-focus.ts";
+import { studyDateKey, missionStudyDay, feedbackStudyDay } from "./study-calendar.ts";
 import { hasCompletedFocus, isCalendarDate, referencePlanningIssue } from "./study-records.ts";
 import type {
   CourseDetail,
@@ -38,7 +39,7 @@ function learnerFacingTarget(target: RankedTarget): AdaptiveTarget {
 
 function dateFromKey(dateKey: string): Date {
   const [year, month, day] = dateKey.split("-").map(Number);
-  return new Date(year, month - 1, day);
+  return new Date(Date.UTC(year, month - 1, day));
 }
 
 function daysFrom(today: string, target: string): number {
@@ -105,7 +106,7 @@ function indexHistory(state: LearningPlanningState, today: string): Map<string, 
       entry.skipsToday.set(mission.topicId, (entry.skipsToday.get(mission.topicId) ?? 0) + 1);
     }
     if (mission.status !== "completed") continue;
-    const date = mission.completedAt ? localCompletionKey(mission.completedAt) : mission.date;
+    const date = missionStudyDay(mission, state.studyCalendar);
     record(mission.goalId, date, mission.topicId);
     if (!isCalendarDate(date) || date > today) continue;
     const entry = get(mission.goalId);
@@ -138,7 +139,7 @@ function indexHistory(state: LearningPlanningState, today: string): Map<string, 
   } else {
     for (const session of state.focusSessions ?? []) {
       if (session.goalId && session.completedAt && hasCompletedFocus(session)) {
-        const date = localCompletionKey(session.completedAt);
+        const date = studyDateKey(session.completedAt, state.studyCalendar);
         record(session.goalId, date);
         if (date === today && Number.isFinite(session.focusMinutes) && session.focusMinutes > 0) {
           get(session.goalId).focusMinutesToday += session.focusMinutes;
@@ -147,7 +148,7 @@ function indexHistory(state: LearningPlanningState, today: string): Map<string, 
     }
   }
   for (const review of state.weeklyReviews) {
-    if (!review.goalId || !Number.isFinite(Date.parse(review.createdAt)) || localCompletionKey(review.createdAt) > today) continue;
+    if (!review.goalId || !Number.isFinite(Date.parse(review.createdAt)) || studyDateKey(review.createdAt, state.studyCalendar) > today) continue;
     const entry = get(review.goalId);
     const previous = entry.latestReview;
     if (!previous || review.createdAt > previous.createdAt ||
@@ -161,17 +162,10 @@ function indexHistory(state: LearningPlanningState, today: string): Map<string, 
 
 function weekBounds(today: string): { start: string; end: string } {
   const start = dateFromKey(today);
-  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
   const end = new Date(start);
-  end.setDate(end.getDate() + 6);
-  const key = (date: Date) =>
-    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  return { start: key(start), end: key(end) };
-}
-
-function localCompletionKey(timestamp: string): string {
-  const date = new Date(timestamp);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  end.setUTCDate(end.getUTCDate() + 6);
+  return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
 }
 
 export function weeklyStudyDayCount(
@@ -179,7 +173,7 @@ export function weeklyStudyDayCount(
   goalId: string,
   today: string,
 ): number {
-  return indexHistory(state, today).get(goalId)?.studyDays.size ?? 0;
+  return isCalendarDate(today) ? indexHistory(state, today).get(goalId)?.studyDays.size ?? 0 : 0;
 }
 
 export type WeeklySchedulePressure = {
@@ -205,7 +199,7 @@ function schedulePressure(
   completedDays: number,
 ): WeeklySchedulePressure {
   const remainingTargetDays = Math.max(0, goal.daysPerWeek - completedDays);
-  const remainingCalendarDays = 7 - ((dateFromKey(today).getDay() + 6) % 7);
+  const remainingCalendarDays = 7 - ((dateFromKey(today).getUTCDay() + 6) % 7);
   if (remainingTargetDays === 0) {
     return {
       completedDays,
@@ -378,7 +372,7 @@ function rankTopic(
   const urgent = (assessment && assessment.days <= POLICY.urgentDays) ||
     (deadlineDays >= 0 && deadlineDays <= POLICY.urgentDays);
   const latest = history?.latestCompletedMission.get(topic.id);
-  const outcome = latest?.feedback && localCompletionKey(latest.feedback.submittedAt) <= today
+  const outcome = latest?.feedback && isCalendarDate(feedbackStudyDay(latest.feedback, state.studyCalendar)) && feedbackStudyDay(latest.feedback, state.studyCalendar) <= today
     ? classifyLearningOutcome(latest.feedback) : null;
   const scheduledKind: MissionKind = oneOffTask ? "practice" : missionKindForTopic(topic, today);
   const recentDate = history?.lastCompletion.get(topic.id) ?? null;
@@ -472,7 +466,7 @@ function rankTopic(
     reasons.push(schedule.reason);
   }
 
-  const lastActivity = history?.latestActivity ?? (goal.createdAt ? localCompletionKey(goal.createdAt) : today);
+  const lastActivity = history?.latestActivity ?? (goal.createdAt ? studyDateKey(goal.createdAt, state.studyCalendar) : today);
   const inactivity = Math.max(0, daysFrom(lastActivity, today));
   if (Number.isFinite(inactivity) && inactivity >= 3) {
     score += Math.min(POLICY.inactivityCap, inactivity * 3);
@@ -549,6 +543,7 @@ export function selectNextTargetForGoal(
   excludeTopicId?: string,
   automatic = false,
 ): AdaptiveTarget | null {
+  if (!isCalendarDate(today)) return null;
   const goal = state.goals.find((candidate) => candidate.id === goalId && candidate.status === "active");
   if (!goal) return null;
   const ranked = bestForGoal(state, goal, today, indexHistory(state, today).get(goal.id), excludeTopicId, automatic);
@@ -559,6 +554,7 @@ export function recommendNextTarget(
   state: LearningPlanningState,
   today: string,
 ): AdaptiveTarget | null {
+  if (!isCalendarDate(today)) return null;
   const activeMissions = state.missions.filter((mission) => mission.status === "active");
   if (activeMissions.length >= 5) return null;
   const busyGoals = new Set(activeMissions.map((mission) => mission.goalId));

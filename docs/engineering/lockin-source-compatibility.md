@@ -22,3 +22,6 @@ Source inspected: user-supplied LockIn-source.zip, SHA-256 c399d07b7fbc7cce1c86a
 5. Use existing canonical Focus reducer and rank accounting unchanged. Do not sum daily totals, session credit and plan.focusedSec.
 6. Retain the existing Memory cap and scheduling. Do not create duplicate review cards when showing topic review dates.
 7. Before actual merge, implement a durable host-side mapping, explicit completion-day persistence for partial credits if desired, configured-timezone parity for learning timestamps, atomic backup/migration and Windows regression tests. Current adapter is intentionally conservative and cannot restore pruned history.
+
+
+Configured calendar alignment: the adapter passes the exact Auto/fixed-offset policy into the planning engine. Portable completions and feedback persist their event day, and topic updates preserve lastStudiedDay. Existing date-only deadlines and review appointments are not shifted. Legacy timestamp-only records use the selected calendar at read time, not a reconstructed historical offset. Actual host persistence, migration and real Windows verification remain deferred.

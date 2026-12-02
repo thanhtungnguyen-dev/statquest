@@ -83,7 +83,8 @@ test("existing Plan tasks and Memory review cap are separate from learning missi
   assert.equal(result.openPlanItems.length, 1);
   assert.equal(result.openPlanItems[0].id, "manual");
   assert.equal(result.state.missions.length, 0);
-  assert.equal(result.diagnostics.fixedOffsetRequiresCalendarAlignment, true);
+  assert.equal(result.diagnostics.calendarMode, "offset");
+  assert.deepEqual(result.state.studyCalendar, { mode: "offset", minutes: 420 });
   const mission = planPortableMission(result.state, request)!;
   const draft = lockInPlanDraft(mission, today);
   assert.equal(draft.status, "ready");

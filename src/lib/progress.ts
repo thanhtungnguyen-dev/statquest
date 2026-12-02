@@ -4,6 +4,7 @@ import type {
   MissionFeedback,
   StatQuestState,
   StreakState,
+  StudyCalendar,
 } from "@/lib/types";
 import { applyFeedbackToGoal } from "./learning-map.ts";
 import { isCalendarDate } from "./study-records.ts";
@@ -324,6 +325,7 @@ export function applyMissionFeedbackInState<T extends Pick<StatQuestState, "goal
   state: T,
   missionId: string,
   feedback: MissionFeedback,
+  calendar?: StudyCalendar,
 ): T {
   const mission = state.missions.find((candidate) => candidate.id === missionId);
   if (
@@ -348,7 +350,7 @@ export function applyMissionFeedbackInState<T extends Pick<StatQuestState, "goal
     goals: goal
       ? state.goals.map((candidate) =>
           candidate.id === goal.id
-            ? applyFeedbackToGoal(goal, mission, feedback)
+            ? applyFeedbackToGoal(goal, mission, feedback, calendar)
             : candidate,
         )
       : state.goals,

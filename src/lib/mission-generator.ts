@@ -29,6 +29,7 @@ import { isCalendarDate, referencePlanningIssue } from "./study-records.ts";
 import { practicalRecovery } from "./practical-recovery.ts";
 import { identifyStudyActivity, studyActivityRoutine, type StudyActivity } from "./study-activity.ts";
 import { analyzeStudyHistory, type StudyPersonalization } from "./study-personalization.ts";
+import { studyDateKey } from "./study-calendar.ts";
 
 export type LearnerContext = Pick<
   LocalProfile,
@@ -1542,7 +1543,7 @@ export function composeLearningMission(
   if (issue) throw new MissionGenerationError(issue);
   const goal = state.goals.find(candidate => candidate.id === goalId)!;
   const latestReview = latestReviewForGoal(state.weeklyReviews.filter(review =>
-    Number.isFinite(Date.parse(review.createdAt)) && getLocalDateKey(new Date(review.createdAt)) <= dateKey), goalId);
+    Number.isFinite(Date.parse(review.createdAt)) && studyDateKey(review.createdAt, state.studyCalendar) <= dateKey), goalId);
   const pace = latestReview?.nextMissionPace ?? "standard";
   const target = selectNextTargetForGoal(state, goalId, dateKey, undefined, true) ??
     (intent === "extra" ? selectNextTargetForGoal(state, goalId, dateKey) ??
@@ -1563,7 +1564,7 @@ export function composeLearningMission(
       review: latestReview,
       mood: effectiveMood(state, dateKey),
       target,
-      personalization: analyzeStudyHistory(state.missions, goalId, target?.topicId ?? null, dateKey),
+      personalization: analyzeStudyHistory(state.missions, goalId, target?.topicId ?? null, dateKey, state.studyCalendar),
       excludedLearningTargetKeys: completedConcreteTaskKeys(state, goalId),
       allowCompletedTarget: target?.kind === "review",
     },

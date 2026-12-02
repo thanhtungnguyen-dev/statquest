@@ -1,5 +1,6 @@
-import type { DailyMission, MissionFeedback, MissionFeedbackReason } from "./types.ts";
+import type { DailyMission, MissionFeedback, MissionFeedbackReason, StudyCalendar } from "./types.ts";
 import { isCalendarDate } from "./study-records.ts";
+import { missionStudyDay, feedbackStudyDay } from "./study-calendar.ts";
 
 type Obstacle = Exclude<MissionFeedbackReason, "independent">;
 const OBSTACLES: Obstacle[] = ["forgot-concepts", "ran-out-of-time", "needed-hints", "mistakes"];
@@ -13,12 +14,6 @@ export type StudyPersonalization = {
   sampledDays: number;
 };
 
-function localKey(timestamp: string): string | null {
-  const date = new Date(timestamp);
-  if (!Number.isFinite(date.getTime())) return null;
-  return [String(date.getFullYear()).padStart(4, "0"), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
-}
-
 function validFeedback(feedback: MissionFeedback): boolean {
   return [1, 2, 3, 4, 5].includes(feedback.confidence) &&
     ["too-easy", "about-right", "difficult"].includes(feedback.difficulty) &&
@@ -29,7 +24,7 @@ function validFeedback(feedback: MissionFeedback): boolean {
 
 /** Pure, bounded-history personalization. Count study days, not repeated same-day attempts. */
 export function analyzeStudyHistory(
-  missions: readonly DailyMission[], goalId: string, topicId: string | null, today: string,
+  missions: readonly DailyMission[], goalId: string, topicId: string | null, today: string, calendar?: StudyCalendar,
 ): StudyPersonalization {
   const empty = { latestFeedback: null, recurringObstacle: null, matchingDays: 0, sampledDays: 0 };
   if (!isCalendarDate(today)) return empty;
@@ -38,10 +33,9 @@ export function analyzeStudyHistory(
     if (mission.goalId !== goalId || mission.topicId !== topicId ||
       mission.status !== "completed" || !feedback || !validFeedback(feedback) ||
       mission.evidencePolicy === "required" || mission.learningTargetKey?.startsWith("source:")) return [];
-    const completed = mission.completedAt ? localKey(mission.completedAt) : mission.date;
-    const feedbackDate = localKey(feedback.submittedAt);
-    if (!isCalendarDate(completed) || !feedbackDate || completed > today || feedbackDate > today ||
-      feedbackDate < completed ||
+    const completed = missionStudyDay(mission, calendar);
+    const feedbackDate = feedbackStudyDay(feedback, calendar);
+    if (!isCalendarDate(completed) || !isCalendarDate(feedbackDate) || completed > today || feedbackDate > today ||
       (mission.completedAt && Date.parse(feedback.submittedAt) < Date.parse(mission.completedAt))) return [];
     const age = (Date.parse(today + "T00:00:00Z") - Date.parse(completed + "T00:00:00Z")) / 86_400_000;
     if (age >= WINDOW_DAYS) return [];

@@ -7,6 +7,7 @@ import { countDueReviewTargets, recommendNextTarget } from "./adaptive-learning.
 import { composeLearningMission, missionGenerationIssue, type LearnerContext } from "./mission-generator.ts";
 import { applyMissionFeedbackInState, completeMission } from "./progress.ts";
 import { isCalendarDate } from "./study-records.ts";
+import { studyDateKey, validateStudyCalendar } from "./study-calendar.ts";
 import { editMissionChecklist, type ChecklistAction, type ChecklistProtection } from "./mission-checklist.ts";
 import type { DailyMission, LearningPlanningState, MissionEvidence, MissionFeedback } from "./types.ts";
 
@@ -15,6 +16,7 @@ export type PortableLearningState = Omit<LearningPlanningState, "focusSessions" 
   Required<Pick<LearningPlanningState, "creditedFocus">>;
 
 export function inspectLearningPlan(state: PortableLearningState, today: string) {
+  validateStudyCalendar(state.studyCalendar);
   if (!isCalendarDate(today)) throw new Error("A valid study date is required.");
   const active = state.missions.filter(mission => mission.status === "active");
   const recommendation = recommendNextTarget(state, today);
@@ -40,6 +42,10 @@ export function planPortableMission(
   state: PortableLearningState,
   request: PortableMissionRequest,
 ): DailyMission | null {
+  validateStudyCalendar(state.studyCalendar);
+  if (state.studyCalendar && studyDateKey(request.createdAt, state.studyCalendar) !== request.dateKey) {
+    throw new Error("Mission date does not match the configured study calendar.");
+  }
   return composeLearningMission(state, request.goalId, { ...request, rewardEligible: false });
 }
 
@@ -97,12 +103,15 @@ export function completePortableMission<T extends PortableLearningState>(
   }
   const result = completeMission(mission, evidence);
   if (result.mission === mission) return state;
-  return { ...state, missions: state.missions.map(item => item.id === missionId ? result.mission : item) };
+  const completedDay = studyDateKey(evidence.submittedAt, state.studyCalendar);
+  return { ...state, missions: state.missions.map(item => item.id === missionId ? { ...result.mission, completedDay } : item) };
 }
 
 /** User-reported understanding is a separate event, using existing retention safeguards. */
 export function recordPortableFeedback<T extends PortableLearningState>(
   state: T, missionId: string, feedback: MissionFeedback,
 ): T {
-  return applyMissionFeedbackInState(state, missionId, feedback);
+  const submittedDay = studyDateKey(feedback.submittedAt, state.studyCalendar);
+  if (!isCalendarDate(submittedDay)) return state;
+  return applyMissionFeedbackInState(state, missionId, { ...feedback, submittedDay }, state.studyCalendar ?? { mode: "auto" });
 }

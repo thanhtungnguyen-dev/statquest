@@ -22,3 +22,6 @@ The contract also provides `acceptPortableMission(state, request, preview)` to r
 
 
 For the supplied LockIn v1.0.0 archive, see [LockIn source compatibility](lockin-source-compatibility.md). The read-only adapter accepts structural host DTOs and confirmed links, uses canonical daily seconds for global workload, and treats Memory review capacity independently. It does not modify the host.
+
+
+Portable calendar policy: optional studyCalendar uses system local time or fixed offset matching LockIn. Portable completion and feedback record event dates; topic retention uses those dates. Date-only arithmetic uses UTC calendar ordinals, not elapsed 24-hour local periods. Legacy timestamp-only history uses the current calendar as fallback. Host must persist all returned fields and keep calendar policy consistent during preview/acceptance.

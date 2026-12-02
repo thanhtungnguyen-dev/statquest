@@ -1,3 +1,4 @@
+import { addStudyDays, missionStudyDay, topicStudyDay, studyDateKey } from "./study-calendar.ts";
 import type {
   CourseDetail,
   DailyMission,
@@ -7,6 +8,7 @@ import type {
   MissionFeedback,
   MissionKind,
   TopicMasteryStatus,
+  StudyCalendar,
 } from "./types.ts";
 
 import { isCalendarDate } from "./study-records.ts";
@@ -71,6 +73,7 @@ export function normalizeLearningTopics(
       mastery,
       lastStudiedAt:
         typeof raw.lastStudiedAt === "string" && Number.isFinite(Date.parse(raw.lastStudiedAt)) ? raw.lastStudiedAt : null,
+      ...(isCalendarDate(raw.lastStudiedDay) ? { lastStudiedDay: raw.lastStudiedDay } : {}),
       nextReviewDate:
         isCalendarDate(raw.nextReviewDate) ? raw.nextReviewDate : null,
       ...(typeof raw.reviewAnchorDays === "number" && Number.isFinite(raw.reviewAnchorDays) &&
@@ -202,21 +205,6 @@ export function missionKindForTopic(
   return "apply";
 }
 
-function localDateKey(isoTimestamp: string): string {
-  const date = new Date(isoTimestamp);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function addLocalDays(dateKey: string, days: number): string {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  date.setDate(date.getDate() + days);
-  return localDateKey(date.toISOString());
-}
-
 export function quickMissionFeedback(quality: LearningOutcomeQuality, submittedAt: string): MissionFeedback {
   switch (quality) {
     case "weak": return { difficulty: "difficult", confidence: 2, reasons: [], submittedAt };
@@ -282,14 +270,15 @@ function reviewSchedule(
   topic: LearningTopic,
   studiedDate: string,
   sameDay: boolean,
+  calendar?: StudyCalendar,
 ): { date: string; anchor: number } {
   const previous = topic.reviewAnchorDays ?? (topic.lastStudiedAt && topic.nextReviewDate
-    ? calendarDistance(localDateKey(topic.lastStudiedAt), topic.nextReviewDate) : 0);
+    ? calendarDistance(topicStudyDay(topic, calendar), topic.nextReviewDate) : 0);
   const anchor = Number.isFinite(previous) ? Math.max(0, Math.min(30, previous)) : 0;
-  const schedule = (days: number) => ({ date: addLocalDays(studiedDate, days), anchor: days });
+  const schedule = (days: number) => ({ date: addStudyDays(studiedDate, days), anchor: days });
   if (quality === "weak") return schedule(1);
   if (quality === "assisted") {
-    if (sameDay && topic.nextReviewDate && topic.nextReviewDate <= addLocalDays(studiedDate, 2) &&
+    if (sameDay && topic.nextReviewDate && topic.nextReviewDate <= addStudyDays(studiedDate, 2) &&
         topic.nextReviewDate > studiedDate) return { date: topic.nextReviewDate, anchor: Math.max(1, anchor) };
     return schedule(2);
   }
@@ -308,6 +297,7 @@ export function applyFeedbackToGoal(
   goal: LearningGoal,
   mission: DailyMission,
   feedback: MissionFeedback,
+  calendar?: StudyCalendar,
 ): LearningGoal {
   if (!mission.topicId || mission.goalId !== goal.id) return goal;
   const target = goal.learningTopics.find((topic) => topic.id === mission.topicId);
@@ -318,9 +308,11 @@ export function applyFeedbackToGoal(
   if (!Number.isFinite(studiedTime)) return goal;
   // Delayed feedback on older work must not overwrite a newer review schedule.
   if (target.lastStudiedAt && studiedTime < Date.parse(target.lastStudiedAt)) return goal;
-  const studiedDate = localDateKey(studiedAt);
+  const studiedDate = mission.completedAt ? missionStudyDay(mission, calendar) : studyDateKey(studiedAt, calendar);
+  if (!isCalendarDate(studiedDate)) return goal;
   const quality = classifyLearningOutcome(feedback);
-  const sameDay = target.lastStudiedAt !== null && localDateKey(target.lastStudiedAt) === studiedDate;
+  const sameDay = target.lastStudiedAt !== null && (topicStudyDay(target, calendar) === studiedDate ||
+    studyDateKey(target.lastStudiedAt, calendar) === studyDateKey(studiedAt, calendar));
   const delta = masteryDelta(quality, feedback);
   // Repeated same-day successes are useful practice, not independent
   // retention evidence. Do not award repeated positive mastery gains.
@@ -328,7 +320,7 @@ export function applyFeedbackToGoal(
   const successCount =
     target.successCount +
     (!sameDay && (quality === "success" || quality === "strong-success") ? 1 : 0);
-  const schedule = reviewSchedule(quality, target, studiedDate, sameDay);
+  const schedule = reviewSchedule(quality, target, studiedDate, sameDay, calendar);
 
   return {
     ...goal,
@@ -342,6 +334,7 @@ export function applyFeedbackToGoal(
                 ? "weak"
                 : topicStatus(mastery, topic.attemptCount + 1),
             lastStudiedAt: studiedAt,
+            ...(calendar !== undefined || target.lastStudiedDay !== undefined || mission.completedDay !== undefined ? { lastStudiedDay: studiedDate } : {}),
             nextReviewDate: schedule.date,
             reviewAnchorDays: schedule.anchor,
             attemptCount: topic.attemptCount + 1,
